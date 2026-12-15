@@ -182,9 +182,11 @@ export function create_view(
   let hand_open = new three.Vector3()
   const hand_point = new three.Vector3()
   const hand_scale = height > 170 ? 0.95 : 0.9
-  // The left hand comes from above the fold on the examiner's left, palm down, so the thumb and index
-  // finger show in profile from behind as they close across the fold, as in the reference drawing.
-  const wrist: [number, number] = [-0.9, 0.5]
+  // The left hand comes from above and behind the fold, palm down, so the thumb and index finger show in
+  // profile from behind as they close across the fold, as in the reference drawing. The extended wrist
+  // sends the forearm up and back towards the examiner, about 35 degrees above the horizontal: it clears
+  // the back, and the orbiting camera never looks straight down the sleeve.
+  const wrist: [number, number] = [-0.9, 0]
   const open_pose = grip_pose(open_shape, wrist)
   const closed_pose = grip_pose(pinch_shape, wrist)
   const forearm = new three.Vector3(0, 1, 0)
@@ -195,8 +197,10 @@ export function create_view(
     const { point, contact, palm } = pinch_point(mesh, closed_pose)
     hand_pinch = point
     hand_open = pinch_point(mesh, open_pose).point
-    // Thumb on the medial side of the fold, index finger on the lateral side.
-    const across = new three.Vector3(1, 0.15, 0)
+    // Thumb on the medial side of the fold, index finger on the lateral side. The pads meet along the
+    // hand, so the line between them sets where the wrist goes: turned 60 degrees towards the examiner,
+    // it keeps the wrist behind the shoulder blade instead of inside the trunk.
+    const across = new three.Vector3(0.5, 0.15, -0.866)
     const down = new three.Vector3(0, -1, 0.3)
     hand.group.quaternion.copy(aim(contact, across, palm, down))
     forearm.set(0, 1, 0).applyQuaternion(hand.group.quaternion)
@@ -230,7 +234,7 @@ export function create_view(
     if (key === held) return
     held = key
     const thumb = new three.Vector3(0, 0.25, 1)
-    const arm = new three.Vector3(-0.8, -0.3, -0.5)
+    const arm = new three.Vector3(-0.7, -0.6, -0.4)
     const at = new three.Vector3(0.25, -0.4, -17.6)
     const centre = new three.Vector3(-1.5, -9.5, 2.2)
     holder.group.quaternion.copy(aim(new three.Vector3(-1, 0, 0), thumb, new three.Vector3(0, 1, 0), arm))

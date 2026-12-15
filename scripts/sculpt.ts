@@ -520,22 +520,59 @@ function sculpt_man(b: body) {
   short_cut(b)
 }
 
-function sculpt_woman(b: body) {
-  // Fuller bust, lifted slightly. The cups of the top follow because they are part of the skin mesh.
-  const apex = (sign: number) => {
-    let best = -1
-    for (let i = 0; i < count(b); i++) {
-      const [x, y, z] = get(b, i)
-      if (!torso(b, i) || x * sign < 3 || x * sign > 14 || y < 110 || y > 128) continue
-      if (best < 0 || z > b.pos[best * 3 + 2]) best = i
-    }
-    return get(b, best)
+// Round, fuller bust: along every ray from a centre behind the nipple the surface becomes the
+// smooth union of the chest and a sphere, so the lower pole fills out and the base blends into the
+// chest wall. The cups of the top follow because they are painted on the skin mesh.
+const bust = { radius: 7.3, forward: 1.8, blend: 3.0 }
+// Vertices the bust pushed out, smoothed afterwards.
+const moved = new Set<number>()
+function round_bust(b: body, sign: number) {
+  let tip = -1
+  for (let i = 0; i < count(b); i++) {
+    const [x, y, z] = get(b, i)
+    if (!torso(b, i) || x * sign < 3 || x * sign > 14 || y < 110 || y > 128) continue
+    if (tip < 0 || z > b.pos[tip * 3 + 2]) tip = i
   }
-  both((s) => {
-    const [x, y, z] = apex(s)
-    swell(b, [x, y - 0.6, z - 2.8], [6.4, 6.2, 5.6], 0.95, torso)
-    move(b, [x, y - 1.5, z - 2.5], [6.6, 6.8, 6], [0.1 * s, 0.35, 0.15], torso)
-  })
+  const apex = get(b, tip)
+  // Each breast points a little outwards and down.
+  const axis: vec = [0.2 * sign, -0.12, 1]
+  const length = Math.hypot(...axis)
+  const dir = axis.map((x) => x / length) as vec
+  const { radius, forward, blend } = bust
+  const centre = apex.map((x, d) => x + dir[d] * (forward - radius)) as vec
+  const n = normals(b)
+  for (let i = 0; i < count(b); i++) {
+    if (!torso(b, i)) continue
+    const p = get(b, i)
+    const r = p.map((x, d) => x - centre[d])
+    const d = Math.hypot(...r)
+    if (d > radius * 1.06 + blend || d < 1e-6) continue
+    const u = r.map((x) => x / d)
+    const facing = u[0] * dir[0] + u[1] * dir[1] + u[2] * dir[2]
+    // Stay off the armpit and the side of the chest.
+    const w = smoothstep(-0.25, 0.25, facing) * (1 - smoothstep(0.45, 0.95, u[0] * sign))
+    if (!w) continue
+    // Teardrop rather than a ball: the upper pole slopes into the chest, the lower pole is full.
+    const size = radius * (1 - 0.13 * smoothstep(0.25, 0.9, u[1]) + 0.04 * smoothstep(0.1, 0.7, -u[1]))
+    // Smooth maximum of the chest and the shape along the ray, softer where it meets the upper chest.
+    const soft = blend * (1 + 0.7 * smoothstep(0.15, 0.8, u[1]))
+    const h = Math.max(soft - Math.abs(d - size), 0) / soft
+    const union = Math.max(d, size) + (h * h * soft) / 4
+    const shift = w * (union - d)
+    if (shift > 0.02) moved.add(i)
+    // Near the edge of the top keep only the push along the normal: sliding along the skin
+    // would kink the printed binding of the armhole.
+    const along = shift * (u[0] * n[i * 3] + u[1] * n[i * 3 + 1] + u[2] * n[i * 3 + 2])
+    const slide = smoothstep(1.5, 3.5, Math.abs(b.u[i]))
+    set(b, i, p.map((x, j) => x + n[i * 3 + j] * along + (u[j] * shift - n[i * 3 + j] * along) * slide) as vec)
+  }
+}
+
+function sculpt_woman(b: body) {
+  both((s) => round_bust(b, s))
+  // Even out the faceting the reshaping leaves in the triangles it stretched.
+  // Vertices near the edge of the top stay put: sliding them would bend its printed border.
+  relax(b, (_, i) => (moved.has(i) ? 0.6 * smoothstep(1.8, 3, Math.abs(b.u[i])) : 0), 6)
   tidy_hairline(b)
   under_hair(b)
   nails(b)

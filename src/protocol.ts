@@ -164,3 +164,26 @@ export function caliper_approach({ offset, drop }: dock, step = 4): dock {
 export function caliper_nudge(current: dock, dx: number, dy: number) {
   return caliper_after_drag(current.offset, current.drop, dx, dy, Math.PI)
 }
+
+// Skinfold grip: thumb and index finger take the fold about 2 cm above the mark (NHANES 2007).
+export const grip_target = 2
+export const grip_start = 6.5
+export function place_grip(value: number) {
+  const next = clamp(Math.round(value * 10) / 10, 0.5, 9)
+  return Math.abs(next - grip_target) < 0.6 ? grip_target : next
+}
+
+// Needle of a spring caliper released at `open` millimetres: the jaws snap shut on the fold in a few
+// tenths of a second, then the reading creeps down as the fat compresses, settling on `value` at 3 s.
+export function caliper_needle(value: number, open: number, progress: number) {
+  const p = clamp(progress, 0, 1)
+  const creep = 0.5 + 0.04 * value
+  const snap = Math.max(0, 1 - p / 0.09) ** 2
+  return value + creep * (1 - p) ** 2 + (open - value - creep) * snap
+}
+
+// Holtain dial: 0 to 40 mm in one turn of the needle, a line every 0.2 mm (NHANES 2007, p. 3-19).
+export const dial_range = 40
+
+// Jaw opening, in millimetres, while the examiner squeezes the handles to place the caliper.
+export const caliper_open = 34

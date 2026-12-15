@@ -1,3 +1,40 @@
+const library = `
+  float noise(vec2 p){
+    return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453);
+  }
+  float hash(vec3 p){
+    return fract(sin(dot(p, vec3(12.9898,78.233,37.719)))*43758.5453);
+  }
+  // Antialiased engraving line: 1 on the stroke, fading out when the strokes get denser than the pixels.
+  float stroke(float coord, float width){
+    float w = fwidth(coord);
+    float line = 1.-smoothstep(width-w, width+w, abs(fract(coord)-.5));
+    return line*(1.-smoothstep(.22,.5,w));
+  }
+  // Ink stipple in object space, used for stubble and the soft hairline.
+  float stipple(vec3 p, float scale){
+    vec3 cell = floor(p*scale);
+    vec3 f = fract(p*scale)-.5;
+    float jitter = hash(cell);
+    float dot_ = 1.-smoothstep(.12, .3+.15*jitter, length(f.xy+vec2(jitter-.5, hash(cell+3.1)-.5)*.35));
+    return dot_*(1.-smoothstep(.3,.7,fwidth(p.x*scale)+fwidth(p.y*scale)));
+  }
+  // Engraved shading: cross-hatching in the shadows, paper grain, ink outline and the blue palette.
+  vec3 engrave(float value, vec3 at, float facing, float ink_weight){
+    float shadow=1.-smoothstep(.34,.74,value);
+    float hatch_a=stroke(dot(at,vec3(.57,.82,.05))*3.4+sin(at.z*.35)*.4,.13);
+    float hatch_b=stroke(dot(at,vec3(-.62,.76,.2))*3.1,.11);
+    value-=ink_weight*shadow*(.09*hatch_a+.08*smoothstep(.45,.8,shadow)*hatch_b);
+    value+=(noise(gl_FragCoord.xy)-.5)*.045;
+    value-=.32*(1.-smoothstep(.025,.31,facing));
+    vec3 ink=vec3(.075,.176,.37);
+    vec3 mid=vec3(.42,.567,.79);
+    vec3 paper=vec3(1.,.998,.992);
+    vec3 color=mix(ink,mid,clamp(value*1.85,0.,1.));
+    return mix(color,paper,smoothstep(.46,1.05,value));
+  }
+`
+
 export const vertex_shader = `
   attribute vec4 details;
   attribute vec3 shade;
@@ -13,10 +50,14 @@ export const vertex_shader = `
   uniform float blink;
   uniform float tilt;
   uniform float stature;
-  uniform float pinch;
-  uniform float arm_height;
+  // Skinfold: x of the fold axis, height of the grip, lift (cm), ridge width (cm).
+  uniform vec4 fold;
+  // Caliper jaws: height of the mark, gap (cm), bite (0 to 1).
+  uniform vec4 jaw;
+  varying float rear;
   void main(){
     info=details;
+    rear=1.-smoothstep(-.55,-.1,normal.z);
     baked=shade;
     surface=position;
     vec3 p=position;
@@ -50,10 +91,22 @@ export const vertex_shader = `
     p.yz=bend*(p.yz-vec2(pivot,3.))+vec2(pivot,3.);
     float torso=(1.-details.w)*smoothstep(91.,110.,p.y)*(1.-smoothstep(128.,142.,p.y));
     p.z+=breath*torso*smoothstep(1.,9.,p.z);
-    if(p.x<0. && details.w>.5){
-      float dy=(p.y-arm_height-1.)/2.25;
-      float dx=(p.x+(stature>170.?21.7:19.3))/1.15;
-      p.z-=pinch*exp(-dy*dy-dx*dx)*smoothstep(2.,4.,-p.z);
+    vec2 fold_slope=vec2(0.);
+    if(fold.z>0. && p.x<0. && details.w>.5){
+      // Skin and fat lifted between thumb and index finger: a vertical ridge pulled off the muscle,
+      // with the skin on either side drawn in towards it.
+      float u=p.x-fold.x;
+      float v=p.y-fold.y;
+      float s2=fold.w*fold.w;
+      float reach=v<0.?16.:5.5;
+      float a=rear*exp(-v*v/reach);
+      float lift=fold.z*a*exp(-u*u/s2);
+      float squeeze=.55*a*exp(-u*u/(4.*s2))*min(1.,fold.z/2.2);
+      // The jaws bite into the ridge at the mark.
+      squeeze+=.28*jaw.z*a*exp(-pow((p.y-jaw.x)/.75,2.))*exp(-u*u/s2);
+      p.x-=u*squeeze;
+      p.z-=lift;
+      fold_slope=vec2(2.*u/s2*lift/max(.3,1.-squeeze),2.*v/reach*lift);
     }
     float step_time=clamp(stride*1.6-((modelViewMatrix*vec4(position,1.)).x>0.?0.:.6),0.,1.);
     float plant=smoothstep(0.,1.,step_time);
@@ -64,6 +117,7 @@ export const vertex_shader = `
     p.z+=leg*lift*5.*smoothstep(.06,.25,h);
     p.z+=arm*sign(p.x)*sin(stride*6.283)*3.;
     vec3 bent=normal;
+    bent.xy+=fold_slope;
     bent.xz=glance*bent.xz;
     bent.yz=bend*bent.yz;
     n=normalMatrix*bent;
@@ -81,27 +135,22 @@ export const fragment_shader = `
   varying vec3 n;
   varying vec3 baked;
   uniform float stature;
-  uniform float pinch;
-  uniform float arm_height;
-  float noise(vec2 p){
-    return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453);
-  }
-  float hash(vec3 p){
-    return fract(sin(dot(p, vec3(12.9898,78.233,37.719)))*43758.5453);
-  }
-  // Antialiased engraving line: 1 on the stroke, fading out when the strokes get denser than the pixels.
-  float stroke(float coord, float width){
-    float w = fwidth(coord);
-    float line = 1.-smoothstep(width-w, width+w, abs(fract(coord)-.5));
-    return line*(1.-smoothstep(.22,.5,w));
-  }
-  // Ink stipple in object space, used for stubble and the soft hairline.
-  float stipple(vec3 p, float scale){
-    vec3 cell = floor(p*scale);
-    vec3 f = fract(p*scale)-.5;
-    float jitter = hash(cell);
-    float dot_ = 1.-smoothstep(.12, .3+.15*jitter, length(f.xy+vec2(jitter-.5, hash(cell+3.1)-.5)*.35));
-    return dot_*(1.-smoothstep(.3,.7,fwidth(p.x*scale)+fwidth(p.y*scale)));
+  uniform vec4 fold;
+  // Pencil cross at the midpoint: x, height, visibility.
+  uniform vec4 mark;
+  // Shadows of the examiner's left hand and of the caliper on the back of the arm: each a tapered
+  // capsule from (x, y) to (z, w) with radius and darkness at both ends.
+  uniform vec4 hand_shadow;
+  uniform vec4 hand_soft;
+  uniform vec4 tool_shadow;
+  uniform vec4 tool_soft;
+  varying float rear;
+  ${library}
+  float capsule(vec2 p, vec4 ends, vec4 soft){
+    vec2 ab=ends.zw-ends.xy;
+    float t=clamp(dot(p-ends.xy,ab)/max(dot(ab,ab),1e-4),0.,1.);
+    float r=mix(soft.x,soft.y,t);
+    return mix(soft.z,soft.w,t)*(1.-smoothstep(.2*r,r,length(p-ends.xy-ab*t)));
   }
   void main() {
     bool male = stature>170.;
@@ -129,11 +178,21 @@ export const fragment_shader = `
     float crease=smoothstep(.1,.55,length(fwidth(N)));
     float cheek=length(vec2((x-4.)*.59,(dy+2.3)*.84));
     if(info.x<.5){
-      if(pinch>0. && info.w>.5 && surface.x<0. && z< -2.){
-        float fold_x=surface.x+(male?21.7:19.3);
-        float fold_y=surface.y-arm_height-1.;
-        value+=.14*exp(-3.*fold_x*fold_x-.21*fold_y*fold_y);
-        value-=.33*exp(-8.*pow(abs(abs(fold_x)-1.),2.)-.24*fold_y*fold_y);
+      if(info.w>.5 && surface.x<0.){
+        // Cosmetic pencil cross on the back of the arm.
+        float mx=surface.x-mark.x;
+        float my=surface.y-mark.y;
+        float across=(1.-smoothstep(.045,.085,abs(my)))*(1.-smoothstep(.8,.95,abs(mx)));
+        float down=(1.-smoothstep(.045,.085,abs(mx)))*(1.-smoothstep(.8,.95,abs(my)));
+        value-=.45*mark.z*max(across,down)*rear;
+        value-=max(capsule(surface.xy,hand_shadow,hand_soft),capsule(surface.xy,tool_shadow,tool_soft))*rear;
+        // Shade in the valley at the foot of the fold.
+        if(fold.z>0.){
+          float u=surface.x-fold.x;
+          float v=surface.y-fold.y;
+          float valley=exp(-pow((abs(u)-1.3*fold.w)/(.5*fold.w),2.)-v*v/(v<0.?16.:5.5));
+          value-=.15*valley*rear*min(1.,fold.z/2.2);
+        }
       }
       // Eyebrows: a painted field for her, an analytic straight and heavier brow for him.
       float brow;
@@ -266,20 +325,86 @@ export const fragment_shader = `
         value+=.14*(1.-smoothstep(.01,.036,abs(xx)))*smoothstep(.35,.77,zz);
       }
     }
-    // Engraved shading: cross-hatching in the shadows, visible as the view gets closer.
-    float shadow=1.-smoothstep(.34,.74,value);
-    float hatch_a=stroke(dot(surface,vec3(.57,.82,.05))*3.4+sin(surface.z*.35)*.4,.13);
-    float hatch_b=stroke(dot(surface,vec3(-.62,.76,.2))*3.1,.11);
     float ink_weight=info.x>2.5?.35:info.x<.5&&d<-.1?.7:1.;
-    value-=ink_weight*shadow*(.09*hatch_a+.08*smoothstep(.45,.8,shadow)*hatch_b);
-    vec2 p=gl_FragCoord.xy;
-    value+=(noise(p)-.5)*.045;
-    value-=.32*(1.-smoothstep(.025,.31,facing));
-    vec3 ink=vec3(.075,.176,.37);
-    vec3 mid=vec3(.42,.567,.79);
-    vec3 paper=vec3(1.,.998,.992);
-    vec3 color=mix(ink,mid,clamp(value*1.85,0.,1.));
-    color=mix(color,paper,smoothstep(.46,1.05,value));
-    gl_FragColor=vec4(color,1.);
+    gl_FragColor=vec4(engrave(value,surface,facing,ink_weight),1.);
+  }
+`
+
+// The examiner's hands and coat sleeves: posed on the CPU, drawn in the same engraving style as the body.
+export const prop_vertex = `
+  attribute vec3 shade;
+  attribute vec2 detail;
+  attribute vec3 rest;
+  attribute vec2 cloth;
+  varying vec3 baked;
+  varying vec2 joint;
+  varying vec3 surface;
+  varying vec3 n;
+  varying vec2 fabric;
+  void main(){
+    baked=shade;
+    joint=detail;
+    surface=rest;
+    fabric=cloth;
+    n=normalMatrix*normal;
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+  }
+`
+
+export const prop_fragment = `
+  varying vec3 baked;
+  varying vec2 joint;
+  varying vec3 surface;
+  varying vec3 n;
+  varying vec2 fabric;
+  uniform float fade;
+  ${library}
+  void main(){
+    vec3 N=normalize(n);
+    if(!gl_FrontFacing) N=-N;
+    vec3 L=normalize(vec3(-.62,.82,.57));
+    float facing=abs(N.z);
+    float lit=dot(N,L);
+    float ao=pow(clamp(baked.x,0.,1.),1.35);
+    float wrap=(lit+.5)/1.5;
+    float value;
+    float weight=.7;
+    if(fabric.x>.5){
+      // White coat sleeve: soft folds, a turned cuff with topstitching, fading out like a sketch.
+      float along=fabric.y;
+      float cloth=.84+.15*wrap+.05*facing;
+      // Turning edges darken so the white cotton keeps its outline against the pale ground.
+      cloth-=.24*pow(1.-facing,2.2);
+      // Loose drape: slanted folds that bunch up just above the cuff.
+      float drape=sin(along*.55+sin(surface.x*.8)*1.4)+.6*sin(along*1.3-surface.y*.9+surface.x*.5);
+      cloth-=.045*drape*smoothstep(5.,9.,along);
+      cloth-=.06*(1.-smoothstep(.0,1.4,abs(along-5.6)))*(.5+.5*sin(surface.x*2.1+surface.z*1.7));
+      cloth-=.14*(1.-smoothstep(.04,.16,abs(along-4.1)));
+      cloth-=.07*(1.-smoothstep(.02,.07,abs(along-.45)))*step(.5,fract(surface.x*1.7+surface.z*1.7));
+      cloth-=.07*(1.-smoothstep(.02,.07,abs(along-3.7)))*step(.5,fract(surface.x*1.7+surface.z*1.7));
+      if(!gl_FrontFacing) cloth-=.3;
+      value=cloth*mix(.8,1.,ao);
+      weight=.45;
+      float gone=smoothstep(fade,fade+12.,along);
+      if(hash(floor(vec3(gl_FragCoord.xy*.5,1.)))<gone) discard;
+    }else{
+      value=.7+.27*wrap-.17*pow(1.-facing,1.6);
+      value*=mix(.6,1.,ao);
+      float curve=baked.y;
+      value-=.12*smoothstep(.25,.85,curve);
+      value+=.05*smoothstep(.3,.9,-curve);
+      // Knuckle creases on the back of each finger joint.
+      float near=1.-smoothstep(.12,.42,abs(joint.x));
+      float lines=stroke(joint.x*6.5+sin(surface.x*9.)*.15,.11);
+      value-=.13*near*lines*joint.y;
+      // Nails: pale glossy plates with a lighter free edge.
+      float nail=max(-baked.z,0.);
+      if(nail>0.){
+        float gloss=pow(max(dot(N,normalize(L+vec3(0.,0.,1.))),0.),16.);
+        value=mix(value,.86+.12*gloss,smoothstep(.25,.7,nail));
+        value-=.12*smoothstep(.05,.3,nail)*(1.-smoothstep(.3,.6,nail));
+      }
+    }
+    gl_FragColor=vec4(engrave(value,surface,facing,weight),1.);
   }
 `

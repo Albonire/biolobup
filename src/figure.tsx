@@ -21,7 +21,11 @@ export function figure(props: figure_props) {
   }, [model])
   use_effect(() => {
     latest.current = props
-    const frame = requestAnimationFrame(() => handle.current?.draw(props))
+    // The rig can move with the view angle and the step phase, so refit the camera before drawing.
+    const frame = requestAnimationFrame(() => {
+      handle.current?.resize()
+      handle.current?.draw(props)
+    })
     return () => cancelAnimationFrame(frame)
   }, [props])
   use_effect(() => {

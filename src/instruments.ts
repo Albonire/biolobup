@@ -3,29 +3,29 @@ import { RoundedBoxGeometry as rounded_box } from 'three/addons/geometries/Round
 import { section, type mesh_data } from './mesh'
 import { format } from './protocol'
 
-const steel = 0xd0e2f9
-const navy = 0x28466b
-const blue = 0x2862cc
-const green = 0x138268
-const paper = 0xf3faff
+export const steel = 0xd0e2f9
+export const navy = 0x28466b
+export const blue = 0x2862cc
+export const green = 0x138268
+export const paper = 0xf3faff
 
-function finish(color: number) {
+export function finish(color: number) {
   return new three.MeshStandardMaterial({ color, roughness: 0.48, metalness: 0.12 })
 }
-function box(parent: three.Group, color: number, size: number[], at: number[], radius = 0.25) {
+export function box(parent: three.Group, color: number, size: number[], at: number[], radius = 0.25) {
   const part = new three.Mesh(new rounded_box(size[0], size[1], size[2], 2, radius), finish(color))
   part.position.fromArray(at)
   parent.add(part)
   return part
 }
-function disc(parent: three.Group, color: number, r: number, depth: number, at: number[]) {
+export function disc(parent: three.Group, color: number, r: number, depth: number, at: number[]) {
   const part = new three.Mesh(new three.CylinderGeometry(r, r, depth, 64), finish(color))
   part.position.fromArray(at)
   part.rotation.x = Math.PI / 2
   parent.add(part)
   return part
 }
-function print(width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void) {
+export function print(width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void) {
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
@@ -38,7 +38,7 @@ function print(width: number, height: number, paint: (ctx: CanvasRenderingContex
   material.addEventListener('dispose', () => map.dispose())
   return { material, ctx, map }
 }
-function label(parent: three.Group, material: three.Material, w: number, h: number, at: number[]) {
+export function label(parent: three.Group, material: three.Material, w: number, h: number, at: number[]) {
   const mesh = new three.Mesh(new three.PlaneGeometry(w, h), material)
   mesh.position.fromArray(at)
   parent.add(mesh)
@@ -218,85 +218,4 @@ export function tape_mesh(index: number) {
     vertices.needsUpdate = uv.needsUpdate = true
   }
   return { group, fit }
-}
-
-export function caliper_mesh() {
-  const group = new three.Group()
-  const pin = new three.Group()
-  pin.userData.tool = 'mark'
-  disc(pin, blue, 1.72, 0.64, [0, 0, 0])
-  disc(pin, paper, 1.2, 0.3, [0, 0, 0.4])
-  disc(pin, blue, 0.62, 0.36, [0, 0, 0.52])
-  pin.rotation.y = Math.PI
-  group.add(pin)
-  const fold = box(group, blue, [0.31, 4, 0.33], [0, 0, 0])
-  const tool = new three.Group()
-  tool.userData.tool = 'caliper'
-  tool.rotation.y = Math.PI
-  group.add(tool)
-  const jaws = [-1, 1].map((side) => {
-    const jaw = new three.Group()
-    tool.add(jaw)
-    box(jaw, steel, [1.2, 2, 5], [0, 0, 2.3])
-    box(jaw, navy, [1.45, 2.1, 1], [0, 0, 0.15])
-    box(jaw, steel, [1.18, 4, 1.4], [0, 1.55, 4.3])
-    return { side, jaw }
-  })
-  box(tool, navy, [14.4, 1.25, 1.7], [4.5, 3, 4.3]).rotation.z = -0.09
-  box(tool, steel, [10.3, 1.3, 1.5], [6.55, -0.55, 4.3]).rotation.z = -0.08
-  box(tool, steel, [9, 1.6, 2], [16, 2.26, 4.45], 0.67).rotation.z = 0.22
-  const handle = box(tool, blue, [10, 2.2, 2.3], [17, -3.5, 4.43], 0.89)
-  const rim = disc(tool, navy, 4.6, 2.5, [11, 1, 5.55])
-  disc(tool, steel, 4.18, 0.7, [11, 1, 6.7])
-  const dial = print(512, 512, (ctx) => {
-    ctx.translate(256, 256)
-    ctx.fillStyle = '#fafcff'
-    ctx.beginPath()
-    ctx.arc(0, 0, 255, 0, 2 * Math.PI)
-    ctx.fill()
-    ctx.fillStyle = '#1e3555'
-    ctx.font = 'bold 43px sans-serif'
-    ctx.textAlign = 'center'
-    ctx.fillText('mm', 0, 98)
-    for (let i = 0; i <= 50; i++) {
-      const angle = (i / 50 - 0.5) * Math.PI * 1.6
-      ctx.save()
-      ctx.rotate(angle)
-      ctx.fillRect(-3, -245, i % 5 ? 4 : 8, i % 5 ? 23 : 42)
-      if (i % 5 === 0) {
-        ctx.translate(0, -166)
-        ctx.rotate(-angle)
-        ctx.fillText(String(i), 0, 14)
-      }
-      ctx.restore()
-    }
-  })
-  label(tool, dial.material, 7.9, 7.9, [11, 1, 7.1])
-  const pointer = new three.Group()
-  pointer.position.set(11, 1, 7.22)
-  tool.add(pointer)
-  box(pointer, blue, [0.27, 3.9, 0.14], [0, 1.24, 0])
-  disc(tool, navy, 0.48, 0.38, [11, 1, 7.31])
-  function update(
-    arm_x: number,
-    z: number,
-    y: number,
-    phase: number,
-    offset: number,
-    drop: number,
-    mm: number,
-  ) {
-    pin.position.set(arm_x, y, z - 0.85)
-    fold.position.set(arm_x, y + 1, z - 1.77)
-    fold.visible = phase === 1
-    pin.visible = !phase
-    tool.visible = phase > 0
-    tool.position.set(arm_x - offset, y + drop, z - 1.1 - 0.35 * Math.hypot(offset, drop))
-    rim.material.color.setHex(phase === 3 ? green : navy)
-    handle.rotation.z = -0.1 - mm * 0.009
-    handle.position.y = -2.5 - mm * 0.047
-    pointer.rotation.z = (0.5 - mm / 50) * Math.PI * 1.6
-    for (const { side, jaw } of jaws) jaw.position.x = side * (mm / 20 + 0.72)
-  }
-  return { group, update }
 }

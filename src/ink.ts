@@ -43,6 +43,8 @@ export const vertex_shader = `
   varying vec3 surface;
   varying vec3 n;
   uniform float breath;
+  // Centimetres added at the crown as a deep breath straightens the spine (negative before it).
+  uniform float stretch;
   uniform float clock_time;
   uniform float still;
   uniform float stride;
@@ -54,6 +56,10 @@ export const vertex_shader = `
   uniform vec4 fold;
   // Caliper jaws: height of the mark, gap (cm), bite (0 to 1).
   uniform vec4 jaw;
+  // Gaze: yaw and pitch of the eyes in the head, then the turn and the nod of the head itself (radians).
+  uniform vec4 gaze;
+  // Centre of the eyeballs: |x|, y, z.
+  uniform vec3 eye_centre;
   varying float rear;
   void main(){
     info=details;
@@ -61,6 +67,20 @@ export const vertex_shader = `
     baked=shade;
     surface=position;
     vec3 p=position;
+    vec3 nrm=normal;
+    // Each eyeball turns about its own centre, so the iris and the cornea move under the lids.
+    if(details.x>.5 && details.x<1.5){
+      vec3 c=vec3(sign(p.x)*eye_centre.x,eye_centre.yz);
+      mat2 yaw=mat2(cos(gaze.x),-sin(gaze.x),sin(gaze.x),cos(gaze.x));
+      mat2 tip=mat2(cos(gaze.y),-sin(gaze.y),sin(gaze.y),cos(gaze.y));
+      vec3 q=p-c;
+      q.xz=yaw*q.xz;
+      q.yz=tip*q.yz;
+      nrm.xz=yaw*nrm.xz;
+      nrm.yz=tip*nrm.yz;
+      p=c+q;
+      surface=p;
+    }
     float pivot=stature>170.?165.25:152.45;
     float t=clock_time;
     float h=p.y/stature;
@@ -68,8 +88,13 @@ export const vertex_shader = `
     float face=smoothstep(.85,.92,h);
     float eyelid=length(vec2((abs(p.x)-3.)*.62,(p.y-eyes)*.9));
     if(details.x<2.5 && p.z>8. && eyelid<1.55){
-      float close=blink*(1.-smoothstep(.72,1.55,eyelid));
+      float near=1.-smoothstep(.72,1.55,eyelid);
+      float close=blink*near;
       if(details.x<.5 || details.x>1.5){
+        // The lids ride with the eyes: the upper one follows a glance down most, the lower one a little.
+        float upper=smoothstep(eyes-.15,eyes+.3,p.y);
+        p.y+=gaze.y*near*mix(.22,.78,upper);
+        p.z+=.22*near*upper*max(-gaze.y,0.);
         p.y=mix(p.y,eyes-.12,close);
         p.z+=.19*close;
       }else p.z-=.54*close;
@@ -80,13 +105,15 @@ export const vertex_shader = `
     float shoulder=smoothstep(.65,.8,h)*(1.-smoothstep(.815,.90,h));
     float arm=details.w;
     p.y+=.32*inhale*max(shoulder,arm*still);
+    p.y+=stretch*smoothstep(.42,1.,h);
     p.x+=.35*free_move*smoothstep(.1,.85,h);
     p.z+=arm*still*(.49*sin(t*1.12+sign(p.x))+.18*cycle)*smoothstep(.0,.35,.8-h);
     p.z+=.43*inhale*smoothstep(.66,.75,h)*(1.-smoothstep(.76,.83,h))*smoothstep(2.,9.,p.z)*(1.-arm);
-    float turn=face*still*(.019*sin(t*.73)+.014*sin(t*1.87));
+    // Idle glances, plus the turn towards whatever the eyes follow, taken up by the neck.
+    float turn=face*still*(.019*sin(t*.73)+.014*sin(t*1.87))+smoothstep(.8,.86,h)*gaze.z;
     mat2 glance=mat2(cos(turn),-sin(turn),sin(turn),cos(turn));
     p.xz=glance*p.xz;
-    float pitch=(tilt+still*.009*sin(t*1.1))*smoothstep(pivot-13.,pivot-6.,p.y);
+    float pitch=(tilt+gaze.w+still*.009*sin(t*1.1))*smoothstep(pivot-13.,pivot-6.,p.y);
     mat2 bend=mat2(cos(pitch),-sin(pitch),sin(pitch),cos(pitch));
     p.yz=bend*(p.yz-vec2(pivot,3.))+vec2(pivot,3.);
     float torso=(1.-details.w)*smoothstep(91.,110.,p.y)*(1.-smoothstep(128.,142.,p.y));
@@ -116,7 +143,7 @@ export const vertex_shader = `
     p.y+=leg*(7.*lift-5.*(1.-plant))-(1.-leg)*(1.-walk)*5.;
     p.z+=leg*lift*5.*smoothstep(.06,.25,h);
     p.z+=arm*sign(p.x)*sin(stride*6.283)*3.;
-    vec3 bent=normal;
+    vec3 bent=nrm;
     bent.xy+=fold_slope;
     bent.xz=glance*bent.xz;
     bent.yz=bend*bent.yz;
@@ -138,6 +165,10 @@ export const fragment_shader = `
   uniform vec4 fold;
   // Pencil cross at the midpoint: x, height, visibility.
   uniform vec4 mark;
+  // Waist landmarks marked on the right flank: rib and crest heights, the z of the flank; and how much
+  // of the rib, crest and midpoint marks is drawn.
+  uniform vec4 flank;
+  uniform vec4 flank_show;
   // Shadows of the examiner's left hand and of the caliper on the back of the arm: each a tapered
   // capsule from (x, y) to (z, w) with radius and darkness at both ends.
   uniform vec4 hand_shadow;
@@ -163,13 +194,17 @@ export const fragment_shader = `
     float wrap = (lit+.5)/1.5;
     float value = .7+.27*wrap-.17*pow(1.-facing,1.6);
     value *= mix(.62, 1., ao);
+    // His skin is a shade darker and more strongly modelled, so the anatomy of the bare torso reads.
+    if(male && info.x<.5) value += .16*(wrap-.62)-.03;
     float h = surface.y/stature;
     float d = info.y;
+    // He is measured bare-chested, in shorts only: nothing is printed above the waistband.
+    if(male && surface.y>stature*.585) d=min(d,-1.5);
     float x = abs(surface.x);
     float z = surface.z;
     float eye = male?166.24:153.43;
     float dy = surface.y-eye;
-    if (h>.72 && h<.87 && info.x<.5){
+    if (!male && h>.72 && h<.87 && info.x<.5){
       float neck=(male?.79:.759)+.105*min(1.,pow(x/(stature*.058),2.));
       float width=(male?.09:.078)+.03*(1.-smoothstep(.706,.781,h));
       float rim=min(min(neck-h,.855-h),width-x/stature);
@@ -178,6 +213,20 @@ export const fragment_shader = `
     float crease=smoothstep(.1,.55,length(fwidth(N)));
     float cheek=length(vec2((x-4.)*.59,(dy+2.3)*.84));
     if(info.x<.5){
+      if(male && z>6.){
+        // Areolae and nipples.
+        float areola=length(vec2(x-10.,surface.y-129.2));
+        value-=.075*(1.-smoothstep(.45,1.3,areola))+.07*(1.-smoothstep(.12,.42,areola));
+      }
+      if(flank_show.w>0. && surface.x<-4. && info.w<.5){
+        float fz=abs(surface.z-flank.z);
+        float dash=1.-smoothstep(.75,1.05,fz);
+        float rib=flank_show.x*(1.-smoothstep(.05,.1,abs(surface.y-flank.x)));
+        float crest=flank_show.y*(1.-smoothstep(.05,.1,abs(surface.y-flank.y)));
+        float mid=flank_show.z*(1.-smoothstep(.06,.11,abs(surface.y-.5*(flank.x+flank.y))))*(1.-smoothstep(1.5,1.8,fz));
+        float cross_=flank_show.z*(1.-smoothstep(.06,.11,fz))*(1.-smoothstep(.45,.6,abs(surface.y-.5*(flank.x+flank.y))));
+        value-=.5*max(max(rib,crest)*dash,max(mid,cross_));
+      }
       if(info.w>.5 && surface.x<0.){
         // Cosmetic pencil cross on the back of the arm.
         float mx=surface.x-mark.x;
@@ -273,7 +322,10 @@ export const fragment_shader = `
       float fibers=.5+.5*sin(angle*42.+sin(angle*7.)*1.5+r*9.);
       float iris=1.-smoothstep(.52,.6,r);
       float pupil=1.-smoothstep(.22,.29,r);
-      value=.97-.06*(1.-ao);
+      // The sclera sits in the shadow of the upper lid and greys towards the corners of the eye.
+      float lid=smoothstep(.05,.7,dy);
+      float corner=smoothstep(.55,1.3,abs(x-2.97));
+      value=.94-.06*(1.-ao)-.2*lid-.1*corner;
       value-=iris*(.5+.1*fibers*smoothstep(.25,.5,r)-.08*smoothstep(.3,.5,r));
       value-=.12*iris*smoothstep(.44,.56,r);
       value-=pupil*.3;
@@ -299,10 +351,14 @@ export const fragment_shader = `
       float hair_value=.3+.16*wrap+.05*fine+.05*clump+.2*sheen+.06*tone;
       hair_value*=mix(.6,1.,ao);
       // Sparse hairline: below full density only scattered hairs remain and the scalp shows between them.
-      float density=smoothstep(.03,.24,edge);
+      // The front edge is crisp; over the ears and at the nape the clipper fades it out over a couple of
+      // centimetres, thinning hair by hair.
+      float sides=smoothstep(.9,1.5,abs(atan(surface.x,surface.z-3.9)));
+      float density=smoothstep(.02,mix(.24,.7,sides),edge);
       float hairs=max(stipple(surface,30.),stipple(surface+.21,19.)*.8)*smoothstep(.0,.04,edge);
-      if(max(density,hairs)<.5) discard;
-      value=hair_value+.06*(1.-density);
+      float grain=hash(floor(surface*24.));
+      if(density<.12+.8*grain && hairs<.5) discard;
+      value=hair_value+.16*(1.-density)*(1.-.5*hairs);
     }else{
       bool female=!male;
       float xx=surface.x/(female?7.85:8.1);

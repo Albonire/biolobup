@@ -155,3 +155,33 @@
 @media (prefers-reduced-motion: reduce) {.loupe {animation:none}.loupe .needle {transition:none}}
 .loupe figcaption b {white-space:nowrap}
 @media (max-width:710px) {.loupe {top:10px;right:10px;width:112px;padding:7px}.loupe figcaption {flex-direction:column;align-items:center;gap:1px;font-size:10px}}
+.loupe .glass {fill:none;stroke:#ffffff;stroke-opacity:.55;stroke-width:3}
+.loupe .ribbon {fill:#f6fbff}
+.loupe .edge {fill:#193c6b}
+.loupe.tape line,.loupe.rule line {stroke:#193c6b;stroke-width:1.4}
+.loupe.tape line.mid,.loupe.rule line.mid {stroke-width:2}
+.loupe.tape line.major,.loupe.rule line.major {stroke-width:3}
+.loupe.tape text,.loupe.rule text {font-size:17px;font-weight:750}
+.loupe .overlap rect {fill:#eef5fd;stroke:#193c6b;stroke-width:1.5;fill-opacity:.94}
+.loupe .overlap rect.tab {fill:#2862cc;stroke:none;fill-opacity:1}
+.loupe .headboard rect {fill:#2862cc}
+.loupe .headboard rect.face_edge {fill:#28466b}
+.loupe line.index {stroke:#c0392b;stroke-width:2.2;stroke-dasharray:5 3}
+.loupe.settled line.index {stroke:var(--green)}
+.loupe.display .bezel {fill:#d0e2f9}
+.loupe.display .lcd {fill:#28466b}
+.loupe.display text {fill:#f2fcff;text-anchor:end;dominant-baseline:auto;font-variant-numeric:tabular-nums}
+.loupe.display .digits {font:700 44px ui-monospace,SFMono-Regular,Menlo,monospace}
+.loupe.display .unit {font-size:15px;fill:#c9dcf4}
+.loupe.display .flag {font-size:9.5px;letter-spacing:.06em;text-anchor:start;fill:#56739a}
+.loupe.display .flag.on {fill:#a2f6dc}
+.loupe.settled.display .digits {fill:#a2f6dc}
+.loupe.rule,.loupe.tape,.loupe.display {width:clamp(132px,17cqw,184px)}
+@media (max-width:710px) {.loupe.rule,.loupe.tape,.loupe.display {width:118px}}
+.loupe.display .balance rect {fill:#56739a}
+.loupe.display .balance rect.centre {fill:#90e3c9;opacity:.75}
+.loupe.display .balance rect.dot {fill:#f2fcff;transition:x .15s}
+.loupe.display .balance rect.dot.on {fill:#a2f6dc}
+.drag_hint.breathing svg {animation:breathe 2.6s ease-in-out infinite}
+.drag_hint.breathing.out svg {animation-duration:3s;animation-direction:reverse}
+@keyframes breathe {0%,100% {transform:scale(.82);opacity:.6} 50% {transform:scale(1.18);opacity:1}}

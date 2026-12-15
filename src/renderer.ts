@@ -35,6 +35,7 @@ export function create_view(
   const geometry = new three.BufferGeometry()
   geometry.setAttribute('position', new three.BufferAttribute(data.positions, 3))
   geometry.setAttribute('details', new three.BufferAttribute(data.details, 4))
+  geometry.setAttribute('shade', new three.BufferAttribute(data.shade, 3))
   geometry.setIndex(new three.BufferAttribute(data.indices, 1))
   geometry.computeVertexNormals()
   const uniforms = {

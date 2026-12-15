@@ -1,6 +1,41 @@
 import type { model_id } from './protocol'
 
-export type mesh_data = { positions: Float32Array; details: Float32Array; indices: Uint16Array }
+export type mesh_data = {
+  positions: Float32Array
+  details: Float32Array
+  shade: Float32Array
+  indices: Uint16Array
+}
+
+// Sculpted meshes start with this tag ("AL" + format 2). The tagless legacy layout is the source format.
+export const mesh_magic = 0x32004c41
+export const position_scale = 150
+export const detail_scale = 1000
+
+// Each vertex stores XYZ, material, two surface coordinates, right/left arm weight and, in the
+// sculpted format, baked ambient occlusion, surface curvature and a tint mask (beard shadow).
+export function parse_body(buffer: ArrayBuffer): mesh_data {
+  const header = new Uint32Array(buffer, 0, 4)
+  const tagged = header[0] === mesh_magic
+  const [count, triangles] = tagged ? [header[1], header[2]] : [header[0], header[1]]
+  const stride = tagged ? header[3] : 7
+  const start = tagged ? 16 : 8
+  const data = new Int16Array(buffer, start, count * stride)
+  const positions = new Float32Array(count * 3)
+  const details = new Float32Array(count * 4)
+  const shade = new Float32Array(count * 3)
+  for (let i = 0; i < count; i++) {
+    const at = i * stride
+    for (let j = 0; j < 3; j++) positions[i * 3 + j] = data[at + j] / position_scale
+    details[i * 4] = data[at + 3]
+    for (let j = 1; j <= 3; j++) details[i * 4 + j] = data[at + 3 + j] / detail_scale
+    shade[i * 3] = stride > 7 ? data[at + 7] / detail_scale : 1
+    shade[i * 3 + 1] = stride > 8 ? data[at + 8] / detail_scale : 0
+    shade[i * 3 + 2] = stride > 9 ? data[at + 9] / detail_scale : 0
+  }
+  const indices = new Uint16Array(buffer, start + count * stride * 2, triangles * 3)
+  return { positions, details, shade, indices }
+}
 
 const cache = new Map<model_id, Promise<mesh_data>>()
 
@@ -8,18 +43,7 @@ export function fetch_body(model: model_id) {
   if (!cache.has(model)) {
     const request = fetch('/' + model + '.bin').then(async (response) => {
       if (!response.ok) throw new Error('Model unavailable')
-      const buffer = await response.arrayBuffer()
-      const [count, triangles] = new Uint32Array(buffer, 0, 2)
-      // Each vertex stores XYZ, material, two surface coordinates and right/left arm weight.
-      const data = new Int16Array(buffer, 8, count * 7)
-      const positions = new Float32Array(count * 3)
-      const details = new Float32Array(count * 4)
-      for (let i = 0; i < count; i++) {
-        for (let j = 0; j < 3; j++) positions[i * 3 + j] = data[i * 7 + j] / 150
-        details[i * 4] = data[i * 7 + 3]
-        for (let j = 1; j <= 3; j++) details[i * 4 + j] = data[i * 7 + 3 + j] / 1000
-      }
-      return { positions, details, indices: new Uint16Array(buffer, 8 + count * 14, triangles * 3) }
+      return parse_body(await response.arrayBuffer())
     })
     cache.set(model, request)
     request.catch(() => cache.delete(model))

@@ -1,6 +1,8 @@
 export const vertex_shader = `
   attribute vec4 details;
+  attribute vec3 shade;
   varying vec4 info;
+  varying vec3 baked;
   varying vec3 surface;
   varying vec3 n;
   uniform float breath;
@@ -15,6 +17,7 @@ export const vertex_shader = `
   uniform float arm_height;
   void main(){
     info=details;
+    baked=shade;
     surface=position;
     vec3 p=position;
     float pivot=stature>170.?165.25:152.45;
@@ -76,27 +79,50 @@ export const fragment_shader = `
   varying vec4 info;
   varying vec3 surface;
   varying vec3 n;
+  varying vec3 baked;
   uniform float stature;
   uniform float pinch;
   uniform float arm_height;
   float noise(vec2 p){
     return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453);
   }
+  float hash(vec3 p){
+    return fract(sin(dot(p, vec3(12.9898,78.233,37.719)))*43758.5453);
+  }
+  // Antialiased engraving line: 1 on the stroke, fading out when the strokes get denser than the pixels.
+  float stroke(float coord, float width){
+    float w = fwidth(coord);
+    float line = 1.-smoothstep(width-w, width+w, abs(fract(coord)-.5));
+    return line*(1.-smoothstep(.22,.5,w));
+  }
+  // Ink stipple in object space, used for stubble and the soft hairline.
+  float stipple(vec3 p, float scale){
+    vec3 cell = floor(p*scale);
+    vec3 f = fract(p*scale)-.5;
+    float jitter = hash(cell);
+    float dot_ = 1.-smoothstep(.12, .3+.15*jitter, length(f.xy+vec2(jitter-.5, hash(cell+3.1)-.5)*.35));
+    return dot_*(1.-smoothstep(.3,.7,fwidth(p.x*scale)+fwidth(p.y*scale)));
+  }
   void main() {
-    vec3 N=normalize(n);
-    vec3 L=normalize(vec3(-.62,.82,.57));
-    float facing=abs(N.z);
-    float lit=dot(N,L);
-    float value=.875+.168*lit-.18*pow(1.-facing,1.6);
-    float h=surface.y/stature;
-    float d=info.y;
-    float x=abs(surface.x);
-    float z=surface.z;
-    float eye=stature>170.?166.24:153.43;
-    float dy=surface.y-eye;
-    if (h>.72 && h<.87){
-      float neck=(stature>170.?.79:.759)+.105*min(1.,pow(x/(stature*.058),2.));
-      float width=(stature>170.?.09:.078)+.03*(1.-smoothstep(.706,.781,h));
+    bool male = stature>170.;
+    vec3 N = normalize(n);
+    vec3 L = normalize(vec3(-.62,.82,.57));
+    float facing = abs(N.z);
+    float lit = dot(N,L);
+    float ao = pow(clamp(baked.x,0.,1.), 1.35);
+    float curve = baked.y;
+    float wrap = (lit+.5)/1.5;
+    float value = .7+.27*wrap-.17*pow(1.-facing,1.6);
+    value *= mix(.62, 1., ao);
+    float h = surface.y/stature;
+    float d = info.y;
+    float x = abs(surface.x);
+    float z = surface.z;
+    float eye = male?166.24:153.43;
+    float dy = surface.y-eye;
+    if (h>.72 && h<.87 && info.x<.5){
+      float neck=(male?.79:.759)+.105*min(1.,pow(x/(stature*.058),2.));
+      float width=(male?.09:.078)+.03*(1.-smoothstep(.706,.781,h));
       float rim=min(min(neck-h,.855-h),width-x/stature);
       d=mix(d,stature*rim,smoothstep(.72,.77,h));
     }
@@ -104,55 +130,127 @@ export const fragment_shader = `
     float cheek=length(vec2((x-4.)*.59,(dy+2.3)*.84));
     if(info.x<.5){
       if(pinch>0. && info.w>.5 && surface.x<0. && z< -2.){
-        float fold_x=surface.x+(stature>170.?21.7:19.3);
+        float fold_x=surface.x+(male?21.7:19.3);
         float fold_y=surface.y-arm_height-1.;
         value+=.14*exp(-3.*fold_x*fold_x-.21*fold_y*fold_y);
         value-=.33*exp(-8.*pow(abs(abs(fold_x)-1.),2.)-.24*fold_y*fold_y);
       }
-      float brow=smoothstep(-.14,.06,info.z);
-      value-=(.48+.07*sin(x*27.-dy*14.))*brow;
+      // Eyebrows: a painted field for her, an analytic straight and heavier brow for him.
+      float brow;
+      if(male){
+        float t=clamp((x-1.)/4.4,0.,1.);
+        float centre=167.64+.4*sin(t*2.2)-.34*t*t*t;
+        float half_=mix(.48,.09,t*t)+.035*sin(x*23.+surface.y*9.);
+        float rel=surface.y-centre;
+        // Rounded head of the brow, tapering tail.
+        float head=half_-length(vec2(max(1.42-x,0.)*1.25,rel));
+        float body_=min(half_-abs(rel),(5.55-x)*.55);
+        float band=x<1.42?head:body_;
+        brow=smoothstep(-.09,.13,band)*step(9.,z);
+        // Hairs grow upwards at the head and lie flat towards the tail.
+        float slope=mix(1.6,.18,smoothstep(0.,.6,t));
+        float strand=(rel-(x-1.)*slope)*11.+sin(x*5.3)*.6;
+        float hairs=stroke(strand,.22)*.6+stroke(strand*1.7+.3,.18)*.4;
+        value-=(.36+.16*hairs)*brow;
+      }else{
+        brow=smoothstep(-.14,.06,info.z);
+        value-=(.48+.07*sin(x*27.-dy*14.))*brow;
+      }
       value+=.046*(1.-smoothstep(.3,1.9,cheek))*smoothstep(8.,10.,z);
       value-=.17*smoothstep(.7,.91,h)*smoothstep(5.8,7.6,x)*(1.-smoothstep(0.,4.,abs(dy)));
       value-=.155*(1.-smoothstep(.0,3.,abs(dy+11.)))*smoothstep(3.,9.,z);
-      float mouth=length(vec2(x*.45,(dy+(stature>170.?7.1:6.6))*1.28));
-      value-=.16*(1.-smoothstep(.3,1.25,mouth))*smoothstep(9.,11.,z);
+      // Lips: darker vermilion with a soft highlight on the lower lip.
+      float mouth_y=dy+(male?7.1:6.6);
+      float mouth=length(vec2(x*.45,mouth_y*1.28));
+      float lips=(1.-smoothstep(.55,1.05,length(vec2(x/(male?2.15:2.2),mouth_y/(male?.62:.78)))))*smoothstep(11.,13.,z);
+      value-=(male?.07:.12)*lips;
+      value+=.06*lips*smoothstep(-.6,-.2,-mouth_y)*(1.-smoothstep(-.2,.15,mouth_y+.35))*smoothstep(.2,.8,lit);
+      value-=.16*(1.-smoothstep(.3,1.25,mouth))*smoothstep(9.,11.,z)*(1.-smoothstep(.05,.25,abs(mouth_y)));
       float socket=length(vec2((x-3.)*.65,dy));
       value-=.125*(1.-smoothstep(.4,1.8,socket))*smoothstep(7.,10.,z);
       value-=.1*(1.-smoothstep(.05,.19,abs(d+.17)));
       value-=.11*smoothstep(.38,.49,h)*(1.-smoothstep(.49,.72,h))*(1.-smoothstep(0.,3.5,x));
+      // Stubble: fine stipple plus a cool shadow wherever the baked beard mask reaches.
+      // Nails: pale, glossy plates with a fine cuticle line.
+      float nail=max(-baked.z,0.);
+      if(nail>0.){
+        float gloss=pow(max(dot(N,normalize(L+vec3(0.,0.,1.))),0.),18.);
+        value=mix(value,.88+.1*gloss,smoothstep(.3,.75,nail));
+        value-=.1*smoothstep(.1,.4,nail)*(1.-smoothstep(.4,.8,nail));
+      }
+      float beard=baked.z;
+      if(beard>0.){
+        float grain=stipple(surface,26.)*.7+stipple(surface+.37,17.)*.3;
+        value-=beard*(.05+.11*grain);
+      }
       if(d>-.1){
         float stripe=1.-smoothstep(.6575,.66,h)+smoothstep(.571,.574,h)*(1.-smoothstep(.59,.60,h));
-        float cloth=.48+.185*lit+.07*facing-.078*stripe;
+        float cloth=.5+.2*wrap+.07*facing-.078*stripe;
+        cloth*=mix(.7,1.,ao);
         float belt=abs((h-.556)*stature+.58*cos(x*.13));
-        float seam=h<.59?min(belt,abs(x-abs(z)*.09-14.)):abs((h-(stature>170.?.675:.699))*stature+.49*cos(x*.38));
+        float seam=h<.59?min(belt,abs(x-abs(z)*.09-14.)):abs((h-(male?.675:.699))*stature+.49*cos(x*.38));
         cloth-=.15*(1.-smoothstep(.02,.18,seam));
         cloth+=.085*(1.-smoothstep(.03,.19,abs(seam-.29)));
-        cloth-=.068*(1.-smoothstep(.04,.13,abs(seam-.45)))*step(.4,fract((surface.x+surface.y)*2.));
+        // Topstitching: short dashes beside each seam.
+        float dash=step(.45,fract((surface.x+surface.y+surface.z)*2.6));
+        cloth-=.09*(1.-smoothstep(.03,.1,abs(seam-.45)))*dash;
         cloth+=.035*sin(3.*surface.y+sin(x*.43)*2.)*exp(-.62*seam);
         cloth-=.2*(1.-smoothstep(.02,.15,abs(d-.45)));
         cloth+=.09*(1.-smoothstep(.01,.22,abs(d-.72)));
         cloth-=.1*(1.-smoothstep(.01,.12,abs(d-1.6)));
+        // Knit texture of the athletic fabric.
+        float knit=stroke(surface.y*7.+sin(surface.x*7.)*.25,.18)*.5+stroke(dot(surface.xz,vec2(.7,.7))*7.,.15)*.3;
+        cloth-=.035*knit;
         value=mix(value,cloth,smoothstep(-.1,.1,d));
       }
       value-=.085*crease;
+      // Ink gathers in creases; convex edges catch a little light.
+      value-=.13*smoothstep(.3,.85,curve)*(1.-.5*smoothstep(-.1,.1,d));
+      value+=.04*smoothstep(.3,.9,-curve);
     }else if(info.x<1.5){
-      float r=length(info.yz-vec2(0.,.16));
-      value=.97-.65*(1.-smoothstep(.52,.61,r))-.24*(1.-smoothstep(.24,.33,r));
-      value+=.8*(1.-smoothstep(.03,.145,length(info.yz-vec2(-.17,.30))));
+      vec2 iris_uv=info.yz-vec2(0.,.16);
+      float r=length(iris_uv);
+      float angle=atan(iris_uv.y,iris_uv.x);
+      float fibers=.5+.5*sin(angle*42.+sin(angle*7.)*1.5+r*9.);
+      float iris=1.-smoothstep(.52,.6,r);
+      float pupil=1.-smoothstep(.22,.29,r);
+      value=.97-.06*(1.-ao);
+      value-=iris*(.5+.1*fibers*smoothstep(.25,.5,r)-.08*smoothstep(.3,.5,r));
+      value-=.12*iris*smoothstep(.44,.56,r);
+      value-=pupil*.3;
+      value+=.85*(1.-smoothstep(.03,.13,length(info.yz-vec2(-.17,.30))));
+      value+=.3*(1.-smoothstep(.02,.07,length(info.yz-vec2(.16,-.02))));
     }else if(info.x<2.5){
-      value=.245;
+      // Lashes: a heavy upper line, a light broken lower one. Lighter on him.
+      float lower=1.-smoothstep(-.35,.05,dy);
+      value=mix(male?.33:.23, male?.62:.5, lower);
+    }else if(info.x>4.5){
+      // Short combed hair: fibres follow the sculpted locks.
+      float lock=info.y;
+      float edge=info.z;
+      // At and below the hairline the shell gives way to the scalp underneath.
+      if(edge<.006) discard;
+      // One unit of lock is one clump; every frequency is a whole multiple, so the field has no seams.
+      float fibres=lock*23.+sin(lock*6.2832+surface.y*.9)*.6;
+      float fine=sin(fibres*6.2832)*exp(-.3*fwidth(fibres*6.2832));
+      float clump=sin(lock*6.2832);
+      vec3 H=normalize(L+vec3(0.,0.,1.));
+      float sheen=pow(max(dot(N,H),0.),14.)*(.6+.4*sin(fibres*1.3));
+      float tone=hash(vec3(floor(lock),.5,1.7))-.5;
+      float hair_value=.3+.16*wrap+.05*fine+.05*clump+.2*sheen+.06*tone;
+      hair_value*=mix(.6,1.,ao);
+      // Sparse hairline: below full density only scattered hairs remain and the scalp shows between them.
+      float density=smoothstep(.03,.24,edge);
+      float hairs=max(stipple(surface,30.),stipple(surface+.21,19.)*.8)*smoothstep(.0,.04,edge);
+      if(max(density,hairs)<.5) discard;
+      value=hair_value+.06*(1.-density);
     }else{
-      bool female=stature<170.;
+      bool female=!male;
       float xx=surface.x/(female?7.85:8.1);
       float zz=(z-(female?3.:3.85))/(female?10.1:10.45);
       float path=atan(xx,(dy-.55)/11.4+.15-.42*zz);
       path+=.15*zz+.05*sin(4.*zz+2.*path);
       float lock=path*14.+zz;
-      if(!female && zz>0.){
-        float wave=xx+.35*zz+.15*(dy-.55)/11.4;
-        path=mix(path,wave,smoothstep(.0,.35,zz));
-        lock=mix(lock,16.*wave+1.57,smoothstep(.0,.34,zz));
-      }
       if(info.x>3.5){
         lock=6.*info.y+5.*info.z+sin(3.*info.y+2.*info.z);
         path=info.y+.72*info.z+.08*sin(lock);
@@ -162,17 +260,20 @@ export const fragment_shader = `
       float strand=sin(fibers)*exp(-.12*fwidth(fibers));
       value=.357+.13*lit+.062*strand+.065*fine+.072*sin(lock)+.034*cos(2.7*lock);
       value+=.205*pow(max(dot(N,normalize(L+vec3(0.,0.,1.))),0.),10.);
+      value*=mix(.65,1.,ao);
       if(info.x<3.5){
         value-=.078*(1.-smoothstep(.02,.1,info.z));
         value+=.14*(1.-smoothstep(.01,.036,abs(xx)))*smoothstep(.35,.77,zz);
       }
     }
-    float shade=1.-smoothstep(.5,.93,value);
+    // Engraved shading: cross-hatching in the shadows, visible as the view gets closer.
+    float shadow=1.-smoothstep(.34,.74,value);
+    float hatch_a=stroke(dot(surface,vec3(.57,.82,.05))*3.4+sin(surface.z*.35)*.4,.13);
+    float hatch_b=stroke(dot(surface,vec3(-.62,.76,.2))*3.1,.11);
+    float ink_weight=info.x>2.5?.35:info.x<.5&&d<-.1?.7:1.;
+    value-=ink_weight*shadow*(.09*hatch_a+.08*smoothstep(.45,.8,shadow)*hatch_b);
     vec2 p=gl_FragCoord.xy;
-    float pencil=surface.y*9.+surface.x*6.3+surface.z*4.7+sin(surface.y*.53);
-    float graphite=sin(pencil)*exp(-.18*fwidth(pencil));
-    value+=shade*(graphite*(info.x>2.5?.008:.044)+sin(p.x*.94-p.y*1.03)*.018);
-    value+=(noise(p)-.5)*.056;
+    value+=(noise(p)-.5)*.045;
     value-=.32*(1.-smoothstep(.025,.31,facing));
     vec3 ink=vec3(.075,.176,.37);
     vec3 mid=vec3(.42,.567,.79);

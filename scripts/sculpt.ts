@@ -1,0 +1,689 @@
+// Builds public/<model>.bin from the untouched meshes in models/source.
+// Run with `npm run sculpt`. Every edit is a smooth, local deformation, so the output stays
+// reproducible and the measured landmarks in src/protocol.ts keep their meaning.
+import { readFile, writeFile } from 'node:fs/promises'
+import * as three from 'three'
+import { MeshBVH } from 'three-mesh-bvh'
+import { parse_body, mesh_magic, position_scale, detail_scale } from '../src/mesh.ts'
+
+type vec = [number, number, number]
+type body = {
+  pos: number[]
+  mat: number[]
+  u: number[]
+  v: number[]
+  w: number[]
+  tint: number[]
+  tri: number[]
+}
+type filter = (b: body, i: number) => boolean
+
+const skin = 0
+const hair = 3
+const short_hair = 5
+
+const root = new URL('../', import.meta.url)
+
+async function load(model: string): Promise<body> {
+  const bytes = await readFile(new URL('models/source/' + model + '.bin', root))
+  const data = parse_body(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
+  const count = data.positions.length / 3
+  const b: body = { pos: [...data.positions], mat: [], u: [], v: [], w: [], tint: [], tri: [...data.indices] }
+  for (let i = 0; i < count; i++) {
+    b.mat.push(data.details[i * 4])
+    b.u.push(data.details[i * 4 + 1])
+    b.v.push(data.details[i * 4 + 2])
+    b.w.push(data.details[i * 4 + 3])
+    b.tint.push(0)
+  }
+  return b
+}
+
+const count = (b: body) => b.mat.length
+const get = (b: body, i: number): vec => [b.pos[i * 3], b.pos[i * 3 + 1], b.pos[i * 3 + 2]]
+const set = (b: body, i: number, p: vec) => {
+  b.pos[i * 3] = p[0]
+  b.pos[i * 3 + 1] = p[1]
+  b.pos[i * 3 + 2] = p[2]
+}
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x))
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = clamp((x - a) / (b - a), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+const mix = (a: number, b: number, t: number) => a + (b - a) * t
+
+function normals(b: body) {
+  const n = new Float64Array(count(b) * 3)
+  for (let k = 0; k < b.tri.length; k += 3) {
+    const [i, j, l] = [b.tri[k], b.tri[k + 1], b.tri[k + 2]]
+    const a = get(b, i)
+    const e1 = get(b, j).map((x, d) => x - a[d])
+    const e2 = get(b, l).map((x, d) => x - a[d])
+    const c = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]]
+    for (const v of [i, j, l]) for (let d = 0; d < 3; d++) n[v * 3 + d] += c[d]
+  }
+  for (let i = 0; i < count(b); i++) {
+    const len = Math.hypot(n[i * 3], n[i * 3 + 1], n[i * 3 + 2]) || 1
+    for (let d = 0; d < 3; d++) n[i * 3 + d] /= len
+  }
+  return n
+}
+
+// Weight of a vertex inside an ellipsoid: 1 at the centre, easing to 0 at the surface.
+function weight(p: vec, center: vec, radii: vec) {
+  const d = Math.hypot((p[0] - center[0]) / radii[0], (p[1] - center[1]) / radii[1], (p[2] - center[2]) / radii[2])
+  return d >= 1 ? 0 : (1 - d * d) ** 3
+}
+
+const any: filter = () => true
+const torso: filter = (b, i) => b.w[i] < 0.3 && b.mat[i] === skin
+
+// Displaces vertices by a fixed vector.
+function move(b: body, center: vec, radii: vec, delta: vec, only = any) {
+  for (let i = 0; i < count(b); i++) {
+    if (!only(b, i)) continue
+    const p = get(b, i)
+    const k = weight(p, center, radii)
+    if (k > 0) set(b, i, [p[0] + delta[0] * k, p[1] + delta[1] * k, p[2] + delta[2] * k])
+  }
+}
+
+// Inflates (positive) or deflates (negative) the surface along its normals.
+function swell(b: body, center: vec, radii: vec, amount: number, only = any) {
+  const n = normals(b)
+  for (let i = 0; i < count(b); i++) {
+    if (!only(b, i)) continue
+    const p = get(b, i)
+    const k = weight(p, center, radii) * amount
+    if (k) set(b, i, [p[0] + n[i * 3] * k, p[1] + n[i * 3 + 1] * k, p[2] + n[i * 3 + 2] * k])
+  }
+}
+
+// Scales the region about its centre, per axis.
+function stretch(b: body, center: vec, radii: vec, factor: vec, only = any) {
+  for (let i = 0; i < count(b); i++) {
+    if (!only(b, i)) continue
+    const p = get(b, i)
+    const k = weight(p, center, radii)
+    if (k > 0) set(b, i, p.map((x, d) => center[d] + (x - center[d]) * (1 + (factor[d] - 1) * k)) as vec)
+  }
+}
+
+// Taubin smoothing (shrink, then inflate) inside a weighted region: removes small steps in the surface
+// without deflating it.
+function relax(b: body, strength: (p: vec, i: number) => number, passes: number) {
+  const ring: Set<number>[] = Array.from({ length: count(b) }, () => new Set())
+  for (let k = 0; k < b.tri.length; k += 3) {
+    for (let s = 0; s < 3; s++) {
+      ring[b.tri[k + s]].add(b.tri[k + ((s + 1) % 3)])
+      ring[b.tri[k + s]].add(b.tri[k + ((s + 2) % 3)])
+    }
+  }
+  const k = [...Array(count(b)).keys()].map((i) => strength(get(b, i), i))
+  for (let pass = 0; pass < passes * 2; pass++) {
+    const factor = pass % 2 ? -0.53 : 0.5
+    const next = [...b.pos]
+    for (let i = 0; i < count(b); i++) {
+      if (!k[i]) continue
+      const p = get(b, i)
+      const avg: vec = [0, 0, 0]
+      for (const j of ring[i]) for (let d = 0; d < 3; d++) avg[d] += b.pos[j * 3 + d] / ring[i].size
+      for (let d = 0; d < 3; d++) next[i * 3 + d] = p[d] + (avg[d] - p[d]) * factor * k[i]
+    }
+    b.pos = next
+  }
+}
+
+// Mirrors an edit to both sides of the body.
+function both(edit: (sign: number) => void) {
+  edit(1)
+  edit(-1)
+}
+
+function drop_material(b: body, material: number) {
+  const keep = b.mat.map((m) => m !== material)
+  const remap = new Int32Array(count(b)).fill(-1)
+  const next: body = { pos: [], mat: [], u: [], v: [], w: [], tint: [], tri: [] }
+  for (let i = 0; i < count(b); i++) {
+    if (!keep[i]) continue
+    remap[i] = next.mat.length
+    next.pos.push(...get(b, i))
+    next.mat.push(b.mat[i])
+    next.u.push(b.u[i])
+    next.v.push(b.v[i])
+    next.w.push(b.w[i])
+    next.tint.push(b.tint[i])
+  }
+  for (let k = 0; k < b.tri.length; k += 3) {
+    const t = [remap[b.tri[k]], remap[b.tri[k + 1]], remap[b.tri[k + 2]]]
+    if (t.every((x) => x >= 0)) next.tri.push(...t)
+  }
+  Object.assign(b, next)
+}
+
+// Piecewise linear lookup in a sorted [x, y] table.
+function table(rows: [number, number][], x: number) {
+  if (x <= rows[0][0]) return rows[0][1]
+  for (let k = 1; k < rows.length; k++) {
+    if (x <= rows[k][0]) {
+      const [x0, y0] = rows[k - 1]
+      const [x1, y1] = rows[k]
+      return mix(y0, y1, smoothstep(0, 1, (x - x0) / (x1 - x0)))
+    }
+  }
+  return rows[rows.length - 1][1]
+}
+
+type hair_spec = {
+  centre_z: number
+  // Hairline height for each azimuth around the head (0 = front, pi = nape).
+  hairline: [number, number][]
+  // Ellipsoid around the ear: the hair keeps clear of it.
+  ear: { centre: vec; gap: vec; zone: vec }
+  levels: number
+  floor: number
+  // Thickness and lock coordinate for a scalp point above the hairline.
+  grow: (p: vec, edge: number, theta: number) => { t: number; lock: number }
+  // Optional height the crown must reach.
+  top?: number
+}
+
+// Hair grown from the scalp: the scalp triangles around the hairline are copied, subdivided and lifted
+// along their normals. The patch reaches past the hairline; there the shell sinks under the skin, so the
+// visible edge is the smooth curve where it crosses the scalp, not the triangle staircase.
+function grow_hair(b: body, spec: hair_spec) {
+  const n = normals(b)
+  const { centre, gap, zone } = spec.ear
+  const hairline = (x: number, y: number, z: number) => {
+    const theta = Math.abs(Math.atan2(x, z - spec.centre_z))
+    const line = table(spec.hairline, theta)
+    const near_ear = 1 - Math.hypot((Math.abs(x) - centre[0]) / gap[0], (y - centre[1]) / gap[1], (z - centre[2]) / gap[2])
+    return Math.min(y - line, -near_ear * 3)
+  }
+  const ear_zone = (p: vec) =>
+    Math.hypot((Math.abs(p[0]) - centre[0]) / zone[0], (p[1] - centre[1]) / zone[1], (p[2] - centre[2]) / zone[2]) < 1
+  const inside = (i: number) => {
+    const p = get(b, i)
+    return b.mat[i] === skin && p[1] > spec.floor && hairline(...p) > -2.4 && !ear_zone(p)
+  }
+  const patch: number[] = []
+  for (let k = 0; k < b.tri.length; k += 3) {
+    if (inside(b.tri[k]) && inside(b.tri[k + 1]) && inside(b.tri[k + 2])) patch.push(b.tri[k], b.tri[k + 1], b.tri[k + 2])
+  }
+  const local = new Map<number, number>()
+  const pts: vec[] = []
+  const nrm: vec[] = []
+  const vert = (i: number) => {
+    if (!local.has(i)) {
+      local.set(i, pts.length)
+      pts.push(get(b, i))
+      nrm.push([n[i * 3], n[i * 3 + 1], n[i * 3 + 2]])
+    }
+    return local.get(i)!
+  }
+  let faces: number[] = patch.map(vert)
+  // Phong tessellation midpoints keep the subdivided cap round instead of faceted.
+  const project = (p: vec, at: vec, normal: vec) => {
+    const d = (p[0] - at[0]) * normal[0] + (p[1] - at[1]) * normal[1] + (p[2] - at[2]) * normal[2]
+    return p.map((x, k) => x - d * normal[k]) as vec
+  }
+  for (let level = 0; level < spec.levels; level++) {
+    const mids = new Map<string, number>()
+    const mid = (a: number, c: number) => {
+      const key = a < c ? a + '/' + c : c + '/' + a
+      if (!mids.has(key)) {
+        mids.set(key, pts.length)
+        const flat = pts[a].map((x, d) => (x + pts[c][d]) / 2) as vec
+        const pa = project(flat, pts[a], nrm[a])
+        const pc = project(flat, pts[c], nrm[c])
+        pts.push(pa.map((x, d) => (x + pc[d]) / 2) as vec)
+        const m = nrm[a].map((x, d) => x + nrm[c][d])
+        const len = Math.hypot(...m) || 1
+        nrm.push(m.map((x) => x / len) as vec)
+      }
+      return mids.get(key)!
+    }
+    const finer: number[] = []
+    for (let k = 0; k < faces.length; k += 3) {
+      const [a, c, e] = [faces[k], faces[k + 1], faces[k + 2]]
+      const [ac, ce, ea] = [mid(a, c), mid(c, e), mid(e, a)]
+      finer.push(a, ac, ea, ac, c, ce, ea, ce, e, ac, ce, ea)
+    }
+    faces = finer
+  }
+  const shape = (p: vec) => {
+    const edge = hairline(...p)
+    if (edge <= 0) return { t: -0.4 * smoothstep(0, 1.2, -edge), lock: 0, edge }
+    const theta = Math.atan2(p[0], p[2] - spec.centre_z)
+    const { t, lock } = spec.grow(p, edge, theta)
+    // Clipped edges: thin at the hairline.
+    return { t: Math.max(0, t) * smoothstep(0, 1.6, edge), lock, edge }
+  }
+  let lift = 1
+  if (spec.top) {
+    const scalp_top = Math.max(...pts.map((p) => p[1]))
+    for (let pass = 0; pass < 4; pass++) {
+      const peak = Math.max(...pts.map((p, i) => p[1] + nrm[i][1] * Math.max(0, shape(p).t) * lift))
+      lift *= (spec.top - scalp_top) / (peak - scalp_top)
+    }
+  }
+  // Only keep what can be seen: faces buried well under the scalp are dropped.
+  const shapes = pts.map(shape)
+  const kept: number[] = []
+  for (let k = 0; k < faces.length; k += 3) {
+    const f = [faces[k], faces[k + 1], faces[k + 2]]
+    if (f.some((i) => shapes[i].edge > -0.3)) kept.push(...f)
+  }
+  const index = new Map<number, number>()
+  for (const i of kept) {
+    if (index.has(i)) continue
+    index.set(i, count(b))
+    const { t, lock, edge } = shapes[i]
+    const q = pts[i].map((x, d) => x + nrm[i][d] * (t > 0 ? t * lift : t))
+    b.pos.push(...q)
+    b.mat.push(short_hair)
+    b.u.push(lock)
+    b.v.push(clamp(edge / 3, 0, 1))
+    b.w.push(0)
+    b.tint.push(0)
+  }
+  for (const i of kept) b.tri.push(index.get(i)!)
+}
+
+// A short, side-parted cut for him, replacing the swept-back cap.
+function short_cut(b: body) {
+  drop_material(b, hair)
+  const part = (z: number) => 3.1 - 0.06 * (z - 8)
+  let crown = 0
+  for (let i = 0; i < count(b); i++) if (b.mat[i] === skin) crown = Math.max(crown, b.pos[i * 3 + 1])
+  // Locks radiate from a whorl at the back end of the part, with a slight spiral. The across-lock
+  // coordinate is the angle around that whorl, scaled to a whole number of locks, so the one seam
+  // in the field lies exactly along the part, where real hair separates too.
+  const whorl = new three.Vector3(2.6, 177.2, 0.4)
+  const centre = new three.Vector3(0, 166, 3.9)
+  const axis = whorl.clone().sub(centre).normalize()
+  const forward = new three.Vector3(3.1, 174.2, 11).sub(whorl)
+  const e1 = forward.sub(axis.clone().multiplyScalar(forward.dot(axis))).normalize().negate()
+  const e2 = axis.clone().cross(e1)
+  const locks = 36
+  const flow = (p: vec) => {
+    const v = new three.Vector3(...p).sub(centre)
+    const along = v.dot(axis)
+    const flat = v.clone().sub(axis.clone().multiplyScalar(along))
+    const phi = Math.atan2(flat.dot(e2), flat.dot(e1))
+    const spread = new three.Vector3(...p).distanceTo(whorl)
+    return (phi / (2 * Math.PI)) * locks + 0.12 * spread
+  }
+  grow_hair(b, {
+    centre_z: 3.9,
+    hairline: [
+      [0, 173.6],
+      [0.45, 173.35],
+      [0.78, 172.4],
+      [1.1, 171.6],
+      [1.32, 170.0],
+      [1.44, 164.4],
+      [1.56, 163.7],
+      [1.66, 168.4],
+      [2.0, 168.6],
+      [2.35, 164.2],
+      [2.75, 160.4],
+      [Math.PI, 159.4],
+    ],
+    ear: { centre: [7.55, 164.6, 2.6], gap: [2.4, 4.6, 2.9], zone: [1.55, 3.7, 2.1] },
+    levels: 2,
+    floor: 155,
+    top: 178.2,
+    grow: ([x, y, z], edge, theta) => {
+      const side = Math.abs(Math.sin(theta))
+      const back = Math.max(0, -Math.cos(theta))
+      const front = Math.max(0, Math.cos(theta))
+      let t = 0.3 + 0.95 * smoothstep(170.5, crown - 0.5, y) * (1 - 0.45 * side)
+      t += 0.18 * back * smoothstep(161, 168, y) * (1 - smoothstep(172, 176, y))
+      // Clipped nape and sides: tight low down, fuller towards the crown.
+      t *= mix(0.45, 1, smoothstep(159.5, 165, y))
+      t += 0.42 * front ** 4 * smoothstep(172.5, 175, y) * (1 - smoothstep(176, crown, y))
+      t -= 0.16 * side * (1 - smoothstep(165, 170, y))
+      // Side part on the person's left, fading out at the crown.
+      const groove = Math.exp(-(((x - part(z)) / 0.3) ** 2)) * smoothstep(171, 174, y) * smoothstep(-1, 5, z)
+      t -= 0.45 * groove
+      // Combed locks: shallow ridges that sweep away from the part and backwards.
+      const lock = flow([x, y, z])
+      const ridges = 0.09 * Math.sin(lock * 2 * Math.PI) + 0.04 * Math.sin(lock * 4 * Math.PI + x)
+      t += ridges * smoothstep(0.4, 1.4, t) * smoothstep(0.6, 2.4, edge)
+      return { t, lock }
+    },
+  })
+}
+
+// A thin layer of hair over her scalp, under the swept-back cap, so gaps in the cap show hair, not skin.
+function under_hair(b: body) {
+  grow_hair(b, {
+    centre_z: 3.2,
+    hairline: [
+      [0, 161.4],
+      [0.5, 161.0],
+      [0.85, 159.9],
+      [1.2, 158.6],
+      [1.42, 154.6],
+      [1.6, 153.9],
+      [1.7, 156.2],
+      [2.0, 156.4],
+      [2.4, 151.8],
+      [2.8, 148.4],
+      [Math.PI, 147.6],
+    ],
+    ear: { centre: [7.05, 152.3, 1.7], gap: [2.2, 4.2, 2.7], zone: [1.45, 3.4, 2.0] },
+    levels: 1,
+    floor: 143,
+    grow: ([x, y], _edge, theta) => ({
+      t: 0.16 + 0.1 * smoothstep(156, 162, y),
+      lock: (theta / (2 * Math.PI)) * 44 + 0.15 * Math.sin(y * 0.8 + x),
+    }),
+  })
+}
+
+// Stubble density for the lower face, stored in the tint channel.
+function beard(b: body) {
+  const cz = 3.9
+  for (let i = 0; i < count(b); i++) {
+    if (b.mat[i] !== skin) continue
+    const [x, y, z] = get(b, i)
+    if (y < 148 || y > 166) continue
+    const ax = Math.abs(x)
+    const theta = Math.abs(Math.atan2(x, z - cz))
+    const upper = table(
+      [
+        [0, 161.45],
+        [1.5, 161.3],
+        [2.5, 160.55],
+        [3.4, 160.25],
+        [4.5, 161.2],
+        [5.6, 162.6],
+        [6.7, 163.9],
+      ],
+      ax,
+    )
+    const lower = table(
+      [
+        [0, 151.6],
+        [0.6, 152.3],
+        [1.0, 154.2],
+        [1.35, 157.2],
+        [1.6, 160],
+      ],
+      theta,
+    )
+    const lips = Math.hypot(x / 2.25, (y - 159.25) / 0.72) < 1 && z > 12
+    let k = smoothstep(-1.1, 0.7, upper - y) * smoothstep(-0.3, 1.1, y - lower) * (1 - smoothstep(1.4, 1.62, theta))
+    if (lips) k *= 0.1
+    b.tint[i] = k
+  }
+}
+
+// Pulls the ragged front edge of the original hair cap into a smooth line and tucks it into the scalp.
+function tidy_hairline(b: body) {
+  const edges = new Map<string, number>()
+  for (let k = 0; k < b.tri.length; k += 3) {
+    for (let s = 0; s < 3; s++) {
+      const a = b.tri[k + s]
+      const c = b.tri[k + ((s + 1) % 3)]
+      if (b.mat[a] !== hair || b.mat[c] !== hair) continue
+      const key = a < c ? a + '/' + c : c + '/' + a
+      edges.set(key, (edges.get(key) ?? 0) + 1)
+    }
+  }
+  const rim = new Set<number>()
+  const links = new Map<number, number[]>()
+  for (const [key, uses] of edges) {
+    if (uses !== 1) continue
+    const [a, c] = key.split('/').map(Number)
+    rim.add(a)
+    rim.add(c)
+    links.set(a, [...(links.get(a) ?? []), c])
+    links.set(c, [...(links.get(c) ?? []), a])
+  }
+  const front = [...rim].filter((i) => b.pos[i * 3 + 2] > 0)
+  // Smooth the rim curve, then blend the smoothing into the vertices just behind it.
+  for (let pass = 0; pass < 12; pass++) {
+    const next = new Map<number, vec>()
+    for (const i of front) {
+      const near = links.get(i)!.filter((j) => rim.has(j))
+      if (near.length !== 2) continue
+      const p = get(b, i)
+      const avg = near.map((j) => get(b, j)).reduce((s, q) => s.map((x, d) => x + q[d] / 2) as vec, [0, 0, 0] as vec)
+      next.set(i, p.map((x, d) => mix(x, avg[d], 0.5)) as vec)
+    }
+    for (const [i, p] of next) set(b, i, p)
+  }
+  // Tuck the rim slightly towards the skull so it reads as hair growing out of the scalp.
+  const scalp = [...Array(count(b)).keys()].filter((i) => b.mat[i] === skin && b.pos[i * 3 + 1] > 140)
+  for (const i of front) {
+    const p = get(b, i)
+    let best = -1
+    let gap = Infinity
+    for (const j of scalp) {
+      const q = get(b, j)
+      const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2
+      if (d < gap) {
+        gap = d
+        best = j
+      }
+    }
+    const q = get(b, best)
+    set(b, i, p.map((x, d) => mix(x, q[d], 0.7)) as vec)
+  }
+}
+
+function sculpt_man(b: body) {
+  const head: filter = (b, i) => b.mat[i] !== hair
+  // Square, wider mandible with a defined angle.
+  both((s) => move(b, [5.7 * s, 156.4, 2.4], [3.1, 3.2, 4.4], [0.8 * s, -0.35, -0.1], head))
+  // Recess the neck just under the jaw so the mandible casts a clear edge.
+  both((s) => swell(b, [4.9 * s, 152.6, 3.6], [2.3, 2.0, 3.0], -0.38, head))
+  both((s) => move(b, [4.4 * s, 155.2, 6.4], [2.6, 2.2, 3.2], [0.35 * s, -0.18, 0.1], head))
+  // Clean jaw line: lift and tuck the soft tissue under the mandible.
+  both((s) => move(b, [3.6 * s, 153.4, 6.8], [3.4, 2.1, 3.8], [0, 0.32, -0.85], head))
+  move(b, [0, 152.6, 9.6], [3.0, 1.7, 3.1], [0, 0.2, -0.75], head)
+  // Stronger, broader chin.
+  move(b, [0, 156.0, 13.2], [2.8, 2.0, 2.6], [0, -0.3, 0.38], head)
+  stretch(b, [0, 156.3, 13.0], [3.1, 2.2, 2.8], [1.2, 1, 1], head)
+  // Brow ridge and glabella.
+  both((s) => swell(b, [3.3 * s, 168.7, 12.4], [2.9, 1.25, 1.9], 0.3, head))
+  swell(b, [0, 168.4, 13.7], [1.5, 1.1, 1.3], 0.16, head)
+  // Larger nose: tip forward, alae wider, bridge a little higher.
+  swell(b, [0, 162.6, 15.5], [1.35, 1.25, 1.2], 0.2, head)
+  both((s) => move(b, [1.55 * s, 161.9, 14.0], [1.1, 0.9, 1.1], [0.17 * s, 0, 0.02], head))
+  swell(b, [0, 165.6, 13.9], [0.8, 1.8, 1.0], 0.1, head)
+  // Leaner cheeks with visible cheekbones.
+  both((s) => swell(b, [4.7 * s, 160.6, 9.3], [1.9, 1.9, 2.2], -0.38, head))
+  both((s) => swell(b, [5.05 * s, 164.6, 9.5], [1.9, 1.15, 1.9], 0.2, head))
+  // Thinner lips.
+  stretch(b, [0, 159.3, 14.4], [2.7, 1.25, 1.6], [1.02, 0.84, 1], head)
+  // Slightly more open eyes: lift the upper lid margin and its lashes, not the eyeball.
+  const lid: filter = (b, i) => b.mat[i] === skin || b.mat[i] === 2
+  both((s) => move(b, [3.2 * s, 166.88, 12.6], [1.75, 0.46, 1.3], [0, 0.15, 0.03], lid))
+  // Laryngeal prominence.
+  swell(b, [0, 149.7, 6.6], [1.05, 1.6, 1.3], 0.42, head)
+  beard(b)
+  nails(b)
+  // Smooth away the step left on the scalp by the old hair cap, so the new hairline sits on clean skin.
+  relax(
+    b,
+    ([x, y, z], i) =>
+      b.mat[i] === skin && Math.hypot((Math.abs(x) - 7.6) / 2, (y - 164.5) / 4.5, (z - 2.4) / 2.6) > 1.2
+        ? smoothstep(169.4, 170.8, y)
+        : 0,
+    60,
+  )
+  short_cut(b)
+}
+
+function sculpt_woman(b: body) {
+  // Fuller bust, lifted slightly. The cups of the top follow because they are part of the skin mesh.
+  const apex = (sign: number) => {
+    let best = -1
+    for (let i = 0; i < count(b); i++) {
+      const [x, y, z] = get(b, i)
+      if (!torso(b, i) || x * sign < 3 || x * sign > 14 || y < 110 || y > 128) continue
+      if (best < 0 || z > b.pos[best * 3 + 2]) best = i
+    }
+    return get(b, best)
+  }
+  both((s) => {
+    const [x, y, z] = apex(s)
+    swell(b, [x, y - 0.6, z - 2.8], [6.4, 6.2, 5.6], 0.95, torso)
+    move(b, [x, y - 1.5, z - 2.5], [6.6, 6.8, 6], [0.1 * s, 0.35, 0.15], torso)
+  })
+  tidy_hairline(b)
+  under_hair(b)
+  nails(b)
+}
+
+// Toenails, stored as negative tint: the upper face of each toe tip. (Fingernails are left out: with
+// the palms towards the thighs they are hardly ever in view.)
+function nails(b: body) {
+  const n = normals(b)
+  const bin = (a: number, c: number, size: number) => Math.round(a / size) + '/' + Math.round(c / size)
+  // Toes: the front-most surface of each toe, facing up.
+  const reach = new Map<string, number>()
+  for (let i = 0; i < count(b); i++) {
+    const [x, y, z] = get(b, i)
+    if (b.mat[i] !== skin || y > 4) continue
+    const key = bin(x, 0, 0.35)
+    reach.set(key, Math.max(reach.get(key) ?? -Infinity, z))
+  }
+  for (let i = 0; i < count(b); i++) {
+    const [x, y, z] = get(b, i)
+    if (b.mat[i] !== skin || y > 4) continue
+    const tip = smoothstep(1.15, 0.55, reach.get(bin(x, 0, 0.35))! - z)
+    const up = smoothstep(0.3, 0.6, n[i * 3 + 1] + 0.3 * n[i * 3 + 2])
+    b.tint[i] = -tip * up * smoothstep(0.35, 0.8, y)
+  }
+}
+
+// Ambient occlusion and a signed curvature, both per vertex.
+function bake(b: body) {
+  // Hidden parts of the hair shell sit inside the head; they must not occlude the skin.
+  const visible: number[] = []
+  for (let k = 0; k < b.tri.length; k += 3) {
+    const t = [b.tri[k], b.tri[k + 1], b.tri[k + 2]]
+    if (!t.every((i) => b.mat[i] === short_hair && b.v[i] <= 0)) visible.push(...t)
+  }
+  const geometry = new three.BufferGeometry()
+  geometry.setAttribute('position', new three.Float32BufferAttribute(b.pos, 3))
+  geometry.setIndex(visible)
+  const bvh = new MeshBVH(geometry)
+  const n = normals(b)
+  const ray = new three.Ray()
+  const samples = 72
+  const reach = 14
+  const ao = new Float64Array(count(b))
+  // A fixed spherical Fibonacci set keeps the bake deterministic.
+  const dirs: vec[] = []
+  for (let k = 0; k < samples; k++) {
+    const y = 1 - (k + 0.5) / samples
+    const r = Math.sqrt(1 - y * y)
+    const a = k * Math.PI * (3 - Math.sqrt(5))
+    dirs.push([Math.cos(a) * r, y, Math.sin(a) * r])
+  }
+  for (let i = 0; i < count(b); i++) {
+    const p = get(b, i)
+    const nv: vec = [n[i * 3], n[i * 3 + 1], n[i * 3 + 2]]
+    // Build a basis around the normal and send cosine-weighted rays.
+    const helper: vec = Math.abs(nv[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]
+    const t1 = new three.Vector3(...helper).cross(new three.Vector3(...nv)).normalize()
+    const t2 = new three.Vector3(...nv).cross(t1)
+    let blocked = 0
+    let total = 0
+    for (const [dx, dy, dz] of dirs) {
+      const dir = new three.Vector3()
+        .addScaledVector(t1, dx)
+        .addScaledVector(t2, dz)
+        .addScaledVector(new three.Vector3(...nv), dy)
+      const cos = dy
+      ray.origin.set(p[0] + nv[0] * 0.04, p[1] + nv[1] * 0.04, p[2] + nv[2] * 0.04)
+      ray.direction.copy(dir)
+      const hit = bvh.raycastFirst(ray, three.DoubleSide, 0, reach)
+      total += cos
+      if (hit) blocked += cos * (1 - (hit.distance / reach) ** 2)
+    }
+    ao[i] = 1 - blocked / total
+  }
+  // Curvature: average of neighbour offsets projected on the normal, scaled by edge length.
+  const curve = new Float64Array(count(b))
+  const seen = new Float64Array(count(b))
+  for (let k = 0; k < b.tri.length; k += 3) {
+    for (let s = 0; s < 3; s++) {
+      const i = b.tri[k + s]
+      for (const j of [b.tri[k + ((s + 1) % 3)], b.tri[k + ((s + 2) % 3)]]) {
+        const d = get(b, j).map((x, a) => x - b.pos[i * 3 + a])
+        const len2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2 || 1
+        curve[i] += (d[0] * n[i * 3] + d[1] * n[i * 3 + 1] + d[2] * n[i * 3 + 2]) / len2
+        seen[i]++
+      }
+    }
+  }
+  for (let i = 0; i < count(b); i++) curve[i] /= seen[i] || 1
+  // Relax the raw estimate over the one-ring: single-vertex spikes become soft, readable creases.
+  const ring: number[][] = Array.from({ length: count(b) }, () => [])
+  for (let k = 0; k < b.tri.length; k += 3) {
+    for (let s = 0; s < 3; s++) ring[b.tri[k + s]].push(b.tri[k + ((s + 1) % 3)], b.tri[k + ((s + 2) % 3)])
+  }
+  for (let pass = 0; pass < 10; pass++) {
+    const next = new Float64Array(count(b))
+    for (let i = 0; i < count(b); i++) {
+      let sum = curve[i]
+      for (const j of ring[i]) sum += curve[j]
+      next[i] = sum / (ring[i].length + 1)
+    }
+    curve.set(next)
+  }
+  // Normalise so the 2nd-98th percentile spans roughly [-1, 1].
+  const sorted = [...curve].sort((a, b) => a - b)
+  const spread = Math.max(-sorted[Math.floor(sorted.length * 0.02)], sorted[Math.floor(sorted.length * 0.98)])
+  for (let i = 0; i < count(b); i++) curve[i] = clamp(curve[i] / spread, -1, 1)
+  return { ao, curve }
+}
+
+function encode(b: body, shade: { ao: Float64Array; curve: Float64Array }) {
+  const stride = 10
+  const n = count(b)
+  if (n > 65535) throw new Error('Too many vertices for 16-bit indices: ' + n)
+  const buffer = new ArrayBuffer(16 + n * stride * 2 + b.tri.length * 2)
+  new Uint32Array(buffer, 0, 4).set([mesh_magic, n, b.tri.length / 3, stride])
+  const data = new Int16Array(buffer, 16, n * stride)
+  for (let i = 0; i < n; i++) {
+    const row = [
+      b.pos[i * 3] * position_scale,
+      b.pos[i * 3 + 1] * position_scale,
+      b.pos[i * 3 + 2] * position_scale,
+      b.mat[i],
+      b.u[i] * detail_scale,
+      b.v[i] * detail_scale,
+      b.w[i] * detail_scale,
+      shade.ao[i] * detail_scale,
+      shade.curve[i] * detail_scale,
+      b.tint[i] * detail_scale,
+    ]
+    data.set(row.map((x) => clamp(Math.round(x), -32768, 32767)), i * stride)
+  }
+  new Uint16Array(buffer, 16 + n * stride * 2, b.tri.length).set(b.tri)
+  return new Uint8Array(buffer)
+}
+
+const only = process.argv.slice(2)
+for (const [model, sculpt] of [
+  ['woman', sculpt_woman],
+  ['man', sculpt_man],
+] as const) {
+  if (only.length && !only.includes(model)) continue
+  const started = performance.now()
+  const b = await load(model)
+  sculpt(b)
+  const shade = bake(b)
+  await writeFile(new URL('public/' + model + '.bin', root), encode(b, shade))
+  const seconds = ((performance.now() - started) / 1000).toFixed(1)
+  console.log(model, count(b), 'vertices', b.tri.length / 3, 'triangles', seconds + ' s')
+}

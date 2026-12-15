@@ -4,11 +4,12 @@ Simulador web de antropometría para practicar con dos modelos adultos ficticios
 
 ## Ejecución local
 
-Usa Node.js 22.24 o posterior, npm y un navegador con WebGL 2. En la carpeta del proyecto ejecuta `npm ci` para instalar las dependencias y `npm run dev` para iniciar el servidor de desarrollo. La terminal muestra la dirección local.
+Usa Node.js 22.12 o posterior, npm y un navegador con WebGL 2. En la carpeta del proyecto ejecuta `npm ci` para instalar las dependencias y `npm run dev` para iniciar el servidor de desarrollo. La terminal muestra la dirección local.
 
-- `npm test` comprueba la escala de ambas mallas, las secciones del cuerpo y la validación de los instrumentos.
+- `npm test` comprueba la escala de ambas mallas, su formato, el sombreado precalculado, las secciones del cuerpo y la validación de los instrumentos.
 - `npm run build` comprueba los tipos y genera el sitio estático en `dist/`.
 - `npm run preview` sirve la compilación local.
+- `npm run sculpt` regenera `public/woman.bin` y `public/man.bin` a partir de las mallas base de `models/source/`. Acepta `woman` o `man` para procesar un solo modelo y tarda unos segundos por modelo.
 
 ## Práctica
 
@@ -16,20 +17,24 @@ Selecciona un modelo y sigue las indicaciones. Puedes practicar una medición in
 
 1. Toca la cabeza, arrastra el mentón o el punto azul hasta nivelar la mirada y confirma la postura. Baja el carro del tallímetro hasta que el tope toque la coronilla.
 2. Pulsa «CERO» en la báscula. Cuando el modelo suba, arrastra el torso hasta centrar el indicador y suelta. Espera a que la lectura se estabilice.
-3. Desliza el marcador por detrás del brazo derecho hasta el punto medio. Tócalo para tomar el pliegue. Arrastra el plicómetro hasta que las mordazas queden centradas en la marca. Suelta y espera la lectura en milímetros.
+3. Desliza el marcador por detrás del brazo derecho hasta el punto medio. Tócalo para tomar el pliegue. Arrastra el plicómetro, pulsa «Acercar» o usa las flechas hasta que las mordazas queden centradas en la marca. Suelta y espera la lectura en milímetros. El botón principal no mide mientras las mordazas estén fuera de la marca.
 4. Arrastra la cinta en vertical hasta el nivel de la cintura. Tira hacia la derecha para tensarla o hacia la izquierda para aflojarla. Toca la cinta ajustada para iniciar la espiración.
 5. Ajusta la altura y la tensión de la cinta en la zona más prominente de la cadera.
 6. Repite el ajuste de la cinta a la altura del punto medio del brazo derecho relajado.
 
 Arrastra el fondo para girar la vista. Para ampliar, usa la rueda del ratón, dos dedos o los botones de zoom. La alineación de la cabeza fija la vista de perfil. El icono del ojo permite ocultar las guías y los controles azules. La vista ampliada, la pausa de los movimientos de reposo y la visibilidad de las guías se conservan entre mediciones durante la sesión. Pulsa Esc para salir de la vista ampliada.
 
-También puedes usar los botones de ajuste y los deslizadores del panel. Con el instrumento enfocado, usa las flechas verticales para ajustar su altura y Mayús para avanzar de 0,1 en 0,1 cm. Las flechas horizontales giran la vista cuando el foco está en la escena.
+También puedes usar los botones de ajuste y los deslizadores del panel. Con el instrumento enfocado, usa las flechas verticales para ajustar su altura y Mayús para avanzar de 0,1 en 0,1 cm. Las flechas horizontales giran la vista cuando el foco está en la escena. Mientras colocas el plicómetro, las flechas lo desplazan (Mayús para pasos finos, Alt para girar la vista) e Intro mide cuando está centrado.
 
-El navegador guarda las mediciones completadas de cada modelo. El registro se puede descargar como CSV. Reiniciar elimina solo el progreso del modelo seleccionado.
+El navegador guarda las mediciones completadas de cada modelo. Un aviso confirma cada registro y, en los teléfonos compatibles con sonido activado, una vibración breve acompaña los aciertos y los errores. El registro muestra el IMC y los cocientes cintura/cadera y cintura/estatura cuando están las medidas necesarias, y se puede descargar como CSV. Estos índices son solo aritmética: la aplicación no los interpreta. Reiniciar elimina solo el progreso del modelo seleccionado.
 
 ## Modelos y alcance
 
-Las mallas adaptan la base HM08, las proporciones y los pesos de [MakeHuman Community](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data), publicados bajo [CC0](https://www.makehumancommunity.org/mpfb/faq/build_other_chargen.html). Se ajustaron la postura, la indumentaria, el cabello y las dimensiones para la práctica. Los archivos de `references/` conservan los retratos de la versión anterior y no se distribuyen con la aplicación.
+Las mallas adaptan la base HM08, las proporciones y los pesos de [MakeHuman Community](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data), publicados bajo [CC0](https://www.makehumancommunity.org/mpfb/faq/build_other_chargen.html). Se ajustaron la postura, la indumentaria, el cabello y las dimensiones para la práctica.
+
+`scripts/sculpt.ts` aplica un segundo ajuste a esas mallas base. En el hombre define la mandíbula, el mentón, el arco superciliar, la nuez y el contorno del cuello, crea un corte de pelo corto con raya lateral y nacimiento irregular, y marca la zona de la barba. En la mujer aumenta el volumen del busto y añade una capa de cabello bajo el recogido. En ambos modelos hornea la oclusión ambiental con rayos (`three-mesh-bvh`), la curvatura y la máscara de las uñas de los pies en cada vértice. El sombreador usa esos datos para los pliegues, las sombras de contacto, el trazo del cabello, las cejas, los labios y la textura del tejido.
+
+Los archivos de `references/` conservan los retratos de la versión anterior y no se distribuyen con la aplicación.
 
 El visor usa geometría 3D para los instrumentos y detecta los puntos de contacto del ratón o el dedo mediante rayos desde la cámara. Cada pieza se mueve en los ejes que corresponden al ejercicio. La respiración, la mirada, el parpadeo y el paso sobre la plataforma se animan mediante deformación de la malla. El visor respeta la preferencia de movimiento reducido.
 

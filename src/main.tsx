@@ -33,12 +33,29 @@ const load_records = (): records => {
   }
   return { woman: [], man: [] }
 }
+// Practice indices from the recorded values. They are arithmetic only; the app gives no clinical reading.
+function indices(model: model_id, saved: number[]) {
+  const [height, weight, , waist, hip] = models[model].values
+  const has = (...need: number[]) => need.every((i) => saved.includes(i))
+  const rows: { name: string; value: number; unit: string; formula: string; digits: number }[] = []
+  if (has(0, 1))
+    rows.push({ name: 'IMC', value: weight / (height / 100) ** 2, unit: 'kg/m²', formula: 'peso ÷ estatura² en metros', digits: 1 })
+  if (has(3, 4))
+    rows.push({ name: 'Cintura / cadera', value: waist / hip, unit: '', formula: 'cintura ÷ cadera', digits: 2 })
+  if (has(0, 3))
+    rows.push({ name: 'Cintura / estatura', value: waist / height, unit: '', formula: 'cintura ÷ estatura', digits: 2 })
+  return rows
+}
+const decimal = (value: number, digits: number) => value.toFixed(digits).replace('.', ',')
+
 function download(model: model_id, saved: number[]) {
   const lines = ['Modelo;Medición;Valor;Unidad']
   steps.forEach((step, i) => {
     if (saved.includes(i))
       lines.push([models[model].name, step.name, format(models[model].values[i]), step.unit].join(';'))
   })
+  for (const row of indices(model, saved))
+    lines.push([models[model].name, row.name + ' (calculado)', decimal(row.value, row.digits), row.unit].join(';'))
   const link = document.createElement('a')
   link.href = URL.createObjectURL(
     new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
@@ -68,9 +85,17 @@ function app() {
   const [view, set_view] = use_state({ expanded: false, paused: false, guides: true })
   const [audio, set_audio] = use_state(true)
   const [persistent, set_persistent] = use_state(true)
+  const [notice, set_notice] = use_state<{ text: string; key: number } | null>(null)
+  use_effect(() => {
+    if (!notice) return
+    const timer = window.setTimeout(() => set_notice(null), 2600)
+    return () => window.clearTimeout(timer)
+  }, [notice])
   const context = use_ref<AudioContext | null>(null)
   const dialog = use_ref<HTMLDialogElement>(null)
   const sound = (success: boolean, enabled = audio) => {
+    // A short tap on phones that support it, a softer double buzz for corrections.
+    if (enabled) navigator.vibrate?.(success ? 12 : [24, 50, 24])
     if (!enabled || !window.AudioContext) return
     context.current ??= new AudioContext()
     const ctx = context.current
@@ -104,6 +129,10 @@ function app() {
   const save = () => {
     const next = saved.includes(index) ? saved : [...saved, index]
     set_history({ ...history, [model]: next })
+    set_notice({
+      text: 'Medida registrada · ' + steps[index].name + ' ' + format(models[model].values[index]) + ' ' + steps[index].unit,
+      key: Date.now(),
+    })
     if (next.length === steps.length) set_open('finish')
     else set_index(pending(next, index))
   }
@@ -128,7 +157,7 @@ function app() {
   const navigation = (
     <nav className="sequence" aria-label="Mediciones">
       <h2>
-        Mediciones <span>{saved.length} / 6</span>
+        Mediciones <span>{saved.length} / {steps.length}</span>
       </h2>
       {steps.map((step, i) => (
         <button
@@ -188,15 +217,24 @@ function app() {
         <aside>{navigation}</aside>
         <button className="mobile_menu" onClick={() => set_open('menu')}>
           <icons.ListBulletsIcon />
-          {index + 1} / 6<icons.CaretDownIcon />
+          {index + 1} / {steps.length}
+          <icons.CaretDownIcon />
         </button>
         <guide.simulation
           key={model + index + '-' + version}
           {...{ index, model, save, sound, view, set_view }}
-          complete={saved.length === 5 && !saved.includes(index)}
+          complete={saved.length === steps.length - 1 && !saved.includes(index)}
           show_detail={() => set_open('detail')}
         />
       </main>
+      <div className="toast_area" aria-live="polite">
+        {notice && (
+          <div className="toast" key={notice.key}>
+            <icons.CheckCircleIcon weight="fill" />
+            {notice.text}
+          </div>
+        )}
+      </div>
       <dialog
         ref={dialog}
         aria-labelledby="dialog_title"
@@ -319,7 +357,7 @@ function app() {
               <>
                 <div className="patient">
                   <icons.UserCircleIcon size={25} />
-                  {models[model].name} · {saved.length} de 6 medidas
+                  {models[model].name} · {saved.length} de {steps.length} medidas
                 </div>
                 <table>
                   <tbody>
@@ -335,7 +373,25 @@ function app() {
                     ))}
                   </tbody>
                 </table>
-                <p>Datos simulados para práctica educativa.</p>
+                {indices(model, saved).length > 0 && (
+                  <div className="indices">
+                    <h3>Índices calculados</h3>
+                    <dl>
+                      {indices(model, saved).map((row) => (
+                        <div key={row.name}>
+                          <dt>
+                            {row.name}
+                            <small>{row.formula}</small>
+                          </dt>
+                          <dd>
+                            {decimal(row.value, row.digits)} {row.unit}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  </div>
+                )}
+                <p>Datos simulados para práctica educativa. Los índices son solo aritmética, sin interpretación clínica.</p>
                 <button className="primary" disabled={!saved.length} onClick={() => download(model, saved)}>
                   <icons.DownloadSimpleIcon />
                   Descargar CSV

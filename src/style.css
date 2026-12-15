@@ -115,6 +115,8 @@ h1 {font-size: clamp(33px, 2.8vw, 44px); margin: 9px 0 0; letter-spacing: -1.55p
 .digits small {color: var(--muted); font-size: 18px; letter-spacing: -.2px; font-weight: 600}
 .adjust {gap: 7px; margin-top: 16px}
 .adjust button {border: 1px solid #d8e1ec; background:white; font-size: 18px; height: 36px; width: 36px; border-radius: 9px; box-shadow: 0 1px 3px #192c4709}
+.adjust .approach {width: auto; padding: 0 13px 0 11px; gap: 6px; font-size: 14px; color: var(--blue)}
+.adjust .approach:disabled {color: #8593a6; box-shadow: none}
 .primary {background: var(--blue); color: white; font-size: 15px; font-weight: 700; width: 100%; height: 50px; gap: 12px; box-shadow: 0 3px 6px #285ec01a; position: relative; overflow: hidden}
 .primary svg {font-size: 19px}
 .primary span {position: absolute; background: #ffffff38; inset: 0 auto 0 0}
@@ -144,6 +146,16 @@ td {text-align: right; color: var(--muted)}
 .menu .sequence {max-width: none; margin-top: 19px}
 .menu .options button {flex:1}
 .menu .sequence > button {min-height:47px}
+.indices h3 {margin-top: 4px}
+.indices dl {margin: 0 0 16px}
+.indices dl div {display: flex; justify-content: space-between; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line)}
+.indices dt {font-weight: 600; display: grid}
+.indices dt small {font-weight: 500; font-size: 12px; color: var(--muted)}
+.indices dd {margin: 0; font-weight: 700; font-variant-numeric: tabular-nums}
+.toast_area {position: fixed; top: calc(var(--header) + 14px); left: 50%; translate: -50% 0; z-index: 6; pointer-events: none}
+.toast {display: flex; align-items: center; gap: 8px; padding: 9px 15px 9px 12px; border-radius: 12px; background: #16795cf2; color: white; font-size: 14px; font-weight: 650; box-shadow: 0 6px 22px #0f3d2e33; animation: toast 2.6s ease both; white-space: nowrap}
+.toast svg {font-size: 19px}
+@keyframes toast {0% {opacity: 0; transform: translateY(-8px)} 10%, 82% {opacity: 1; transform: none} 100% {opacity: 0; transform: translateY(-4px)}}
 @media(hover:hover){
   .primary:hover:not(:disabled){background:#184ea8}
   .icon_button:hover,.summary:hover,.adjust button:hover,.toolbar button:hover:not(:disabled){background:#e7effa;color:var(--blue)}
@@ -181,7 +193,7 @@ td {text-align: right; color: var(--muted)}
   .brand img {width:29px;margin-right:7px}
   .mobile_menu {top:-46px; left:50%; translate:-50% 0; gap:6px; padding:6px 9px}
   main {display:flex;flex-direction:column;padding:0;min-height:calc(100svh - var(--header))}
-  .guide {width:100%;background:white;border-top:1px solid #dae5f2;padding:17px 20px max(18px,env(safe-area-inset-bottom));flex:1}
+  .guide {width:100%;background:white;border-top:1px solid #dae5f2;padding:17px 20px max(18px,env(safe-area-inset-bottom));flex:1 0 auto}
   h1 {font-size:26px;margin:7px 0 14px;letter-spacing:-.7px}
   .guide:has(.tension) .instruction {margin-block:9px}
   .tension input {margin:12px 0 15px}

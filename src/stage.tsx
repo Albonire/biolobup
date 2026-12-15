@@ -8,12 +8,15 @@ import * as icons from '@phosphor-icons/react'
 import {
   balance_after_drag,
   caliper_after_drag,
+  caliper_aligned,
+  caliper_nudge,
   clamp,
   format,
   geometry,
   place,
   steps,
   tension_label,
+  type dock,
   type model_id,
 } from './protocol'
 import * as anatomy from './figure'
@@ -39,6 +42,8 @@ type stage_props = view_controls & {
   align: (value: number) => void
   balance: number
   shift: (value: number) => void
+  dock: dock
+  place_caliper: (value: dock) => void
 }
 
 export function stage(props: stage_props) {
@@ -60,6 +65,8 @@ export function stage(props: stage_props) {
     pitch,
     posture,
     align,
+    dock,
+    place_caliper,
   } = props
   const { height, target, arm, min, max } = geometry(model, index)
   const is_height = index === 0
@@ -70,7 +77,6 @@ export function stage(props: stage_props) {
   const initial_zoom = [1, 1, 3.05, 2.48, 2.48, 3.05][index]
   const handle = use_ref<ReturnType<typeof create_view> | null>(null)
   const { paused, guides, expanded } = view
-  const [dock, set_dock] = use_state({ offset: 10, drop: -8 })
   const [active, set_active] = use_state('')
   const [angle, set_angle] = use_state(initial_angle)
   const [zoom, set_zoom] = use_state(initial_zoom)
@@ -208,7 +214,7 @@ export function stage(props: stage_props) {
     } else if (drag.tool === 'balance') {
       shift(balance_after_drag(drag.start, dx * cm))
     } else if (drag.tool === 'caliper') {
-      set_dock(caliper_after_drag(drag.horizontal, drag.start, dx * cm, dy * cm, radians))
+      place_caliper(caliper_after_drag(drag.horizontal, drag.start, dx * cm, dy * cm, radians))
     } else if (drag.tool !== 'scale') {
       if (drag.axis === 'x') tighten(clamp(Math.round(drag.horizontal + dx * 0.65), 0, 100))
       else move(place(model, index, drag.start + dy * cm))
@@ -225,7 +231,7 @@ export function stage(props: stage_props) {
       (drag.tool === 'scale' && !drag.axis) ||
       (drag.tool === 'mark' && !drag.axis && aligned) ||
       (drag.tool === 'balance' && balance === 0) ||
-      (drag.tool === 'caliper' && dock.offset === 0 && dock.drop === 0) ||
+      (drag.tool === 'caliper' && caliper_aligned(dock)) ||
       (drag.tool === 'tape' &&
         !drag.axis &&
         index === 3 &&
@@ -261,7 +267,11 @@ export function stage(props: stage_props) {
         className={'viewport' + (is_weight ? ' weighing' : '') + (active ? ' dragging' : '')}
         ref={viewport}
         tabIndex={0}
-        aria-label="Girar modelo con las flechas izquierda y derecha"
+        aria-label={
+          fold && phase === 1
+            ? 'Mover el plicómetro con las flechas. Intro para medir cuando las mordazas estén centradas'
+            : 'Girar modelo con las flechas izquierda y derecha'
+        }
         onPointerDown={(event) => begin(event)}
         onPointerMove={move_to}
         onPointerUp={release}
@@ -284,6 +294,19 @@ export function stage(props: stage_props) {
                 !event.shiftKey,
               ),
             )
+          }
+          if (fold && phase === 1 && event.key.startsWith('Arrow') && !event.altKey) {
+            event.preventDefault()
+            const step = event.shiftKey ? 0.5 : 2
+            const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
+            const dy = event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0
+            place_caliper(caliper_nudge(dock, dx, dy))
+            return
+          }
+          if (fold && phase === 1 && event.key === 'Enter' && caliper_aligned(dock)) {
+            event.preventDefault()
+            action()
+            return
           }
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
             event.preventDefault()
@@ -452,7 +475,7 @@ export function stage(props: stage_props) {
       {guides && fold && phase === 1 && back_visible && (
         <div className="drag_hint">
           <icons.ArrowsOutCardinalIcon />{' '}
-          {dock.offset === 0 && dock.drop === 0 ? 'Suelta para medir' : 'Lleva las puntas a la marca'}
+          {caliper_aligned(dock) ? 'Suelta para medir' : 'Lleva las puntas a la marca'}
         </div>
       )}
       {fold && !back_visible && (

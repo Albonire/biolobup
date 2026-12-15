@@ -122,9 +122,16 @@ export function check_position(model: model_id, index: number, position: number,
   return ''
 }
 
+// Inside this band the weight reads as evenly split between both feet.
+export const balance_tolerance = 9
+
+export function center_balance(value: number) {
+  const next = clamp(Math.round(value), -45, 45)
+  return Math.abs(next) < balance_tolerance ? 0 : next
+}
+
 export function balance_after_drag(start: number, dx: number) {
-  const next = clamp(Math.round(start + dx / 0.54), -45, 45)
-  return Math.abs(next) < 9 ? 0 : next
+  return center_balance(start + dx / 0.54)
 }
 
 export function caliper_after_drag(
@@ -139,4 +146,21 @@ export function caliper_after_drag(
   const offset = clamp(start_x + dx / projection, -7, 14)
   const drop = clamp(start_y + dy, -16, 16)
   return Math.hypot(offset, drop) < 2.5 ? { offset: 0, drop: 0 } : { offset, drop }
+}
+
+export type dock = { offset: number; drop: number }
+export const caliper_start: dock = { offset: 10, drop: -8 }
+export const caliper_aligned = ({ offset, drop }: dock) => offset === 0 && drop === 0
+
+// Keyboard and button alternative to dragging: each press closes 4 cm of the gap.
+export function caliper_approach({ offset, drop }: dock, step = 4): dock {
+  const gap = Math.hypot(offset, drop)
+  if (gap - step < 2.5) return { offset: 0, drop: 0 }
+  const keep = (gap - step) / gap
+  return { offset: Math.round(offset * keep * 10) / 10, drop: Math.round(drop * keep * 10) / 10 }
+}
+
+// Arrow keys nudge the caliper one centimetre along the view axes.
+export function caliper_nudge(current: dock, dx: number, dy: number) {
+  return caliper_after_drag(current.offset, current.drop, dx, dy, Math.PI)
 }

@@ -93,6 +93,8 @@ export function stage(props: stage_props) {
   const handle = use_ref<ReturnType<typeof create_view> | null>(null)
   const { paused, guides, expanded } = view
   const [active, set_active] = use_state('')
+  // Handles and hints wait for the body, so they never float over an empty stage while it loads.
+  const [shown, set_shown] = use_state(false)
   const [angle, set_angle] = use_state(initial_angle)
   const [zoom, set_zoom] = use_state(initial_zoom)
   const rig = use_ref<HTMLDivElement>(null)
@@ -310,7 +312,10 @@ export function stage(props: stage_props) {
             : ''
   const rotate_label = (Math.round(degrees) % 360) + '°'
   return (
-    <section className={'stage' + (expanded ? ' expanded' : '')} aria-label="Área de simulación">
+    <section
+      className={'stage' + (expanded ? ' expanded' : '') + (shown ? '' : ' waiting')}
+      aria-label="Área de simulación"
+    >
       <div
         className={'viewport' + (is_weight ? ' weighing' : '') + (active ? ' dragging' : '')}
         ref={viewport}
@@ -420,6 +425,7 @@ export function stage(props: stage_props) {
                 reading,
               }}
               on_ready={() => {
+                set_shown(true)
                 // A slow camera sweep into the framing of the step once the model is on screen.
                 if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
                   animate_to(initial_angle, 1300, initial_angle - 32)

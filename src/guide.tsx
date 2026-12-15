@@ -471,7 +471,7 @@ export function simulation({
             </div>
           )}
         </div>
-        <button className="primary" onClick={action} disabled={timing}>
+        <button className="primary" onClick={action} disabled={timing} aria-busy={timing}>
           {timing && <span style={{ width: progress * 100 + '%' }} />}
           {ready && complete ? 'Finalizar sesión' : label}
           {timing ? <icons.ClockIcon /> : <icons.ArrowRightIcon weight="bold" />}

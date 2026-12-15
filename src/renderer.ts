@@ -50,6 +50,20 @@ export type view_state = {
   paused: boolean
 }
 
+// Centre of the eyeballs (material 1), from the bounding box of the right eye: |x|, y, z.
+function eye_centre(data: mesh_data) {
+  const lo = [Infinity, Infinity, Infinity]
+  const hi = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < data.positions.length / 3; i++) {
+    if (data.details[i * 4] !== 1 || data.positions[i * 3] <= 0) continue
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k], data.positions[i * 3 + k])
+      hi[k] = Math.max(hi[k], data.positions[i * 3 + k])
+    }
+  }
+  return new three.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2)
+}
+
 export function create_view(
   canvas: HTMLCanvasElement,
   data: mesh_data,
@@ -79,6 +93,8 @@ export function create_view(
     hand_soft: { value: new three.Vector4() },
     tool_shadow: { value: new three.Vector4() },
     tool_soft: { value: new three.Vector4() },
+    gaze: { value: new three.Vector4() },
+    eye_centre: { value: eye_centre(data) },
     stature: { value: height },
     clock_time: { value: 0 },
     balance: { value: 0 },
@@ -390,6 +406,63 @@ export function create_view(
   let boarded = 0
   let elapsed = 0
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+  // Gaze. The eyes follow the pointer anywhere on the page (a touch for a few seconds) with small
+  // fixational saccades; with no pointer, or one they cannot see, they rest and glance about. The head
+  // turns a little after them when the step lets the subject move, and a big jump comes with a blink.
+  const eye = uniforms.eye_centre.value
+  let pointer: { x: number; y: number; time: number; touch: boolean } | null = null
+  const follow = (event: PointerEvent) => {
+    pointer = { x: event.clientX, y: event.clientY, time: performance.now(), touch: event.pointerType === 'touch' }
+  }
+  const lose = () => (pointer = null)
+  window.addEventListener('pointermove', follow, { passive: true })
+  window.addEventListener('pointerdown', follow, { passive: true })
+  document.documentElement.addEventListener('mouseleave', lose)
+  const look = { yaw: 0, pitch: 0, head: 0, nod: 0, aim: 0, drift_yaw: 0, drift_pitch: 0, next_drift: 0, blink_at: -1e9 }
+  const seen = new three.Vector3()
+  function gaze(now: number, dt: number) {
+    let yaw = 0
+    let pitch = -0.04
+    let sees = false
+    if (pointer && (!pointer.touch || now - pointer.time < 2500)) {
+      const rect = canvas.getBoundingClientRect()
+      const span = camera.right - camera.left
+      const px = (pointer.x - rect.left) / rect.width
+      const py = (pointer.y - rect.top) / rect.height
+      // The viewer sits in front of the screen, about as far away as the view is wide.
+      seen.set(camera.left + px * span, camera.top - py * (camera.top - camera.bottom), 0.9 * span + 40)
+      body.updateMatrixWorld()
+      body.worldToLocal(seen)
+      seen.y -= eye.y
+      seen.z -= eye.z
+      const ahead = Math.atan2(seen.x, seen.z)
+      if (Math.abs(ahead) < 1.9) {
+        sees = true
+        yaw = ahead
+        pitch = Math.atan2(seen.y, Math.hypot(seen.x, seen.z)) - uniforms.tilt.value
+      }
+    }
+    if (now > look.next_drift) {
+      look.drift_yaw = (Math.random() - 0.5) * (sees ? 0.05 : 0.24)
+      look.drift_pitch = (Math.random() - 0.5) * (sees ? 0.035 : 0.1)
+      look.next_drift = now + 700 + Math.random() * 2300
+    }
+    yaw += look.drift_yaw
+    pitch += look.drift_pitch
+    // The neck takes up part of a wide glance; the eyes do the rest, so they lead and the head follows.
+    const free = uniforms.still.value > 0 && !state.posture
+    const neck = 1 - Math.exp(-dt * 2.4)
+    look.head += ((free ? clamp(0.32 * yaw, -0.24, 0.24) : 0) - look.head) * neck
+    look.nod += ((free ? clamp(0.3 * pitch, -0.1, 0.08) : 0) - look.nod) * neck
+    const aim = clamp(yaw - look.head, -0.42, 0.42)
+    if (Math.abs(aim - look.aim) > 0.3 && now - look.blink_at > 1800) look.blink_at = now
+    look.aim = aim
+    const quick = 1 - Math.exp(-dt * 22)
+    look.yaw += (aim - look.yaw) * quick
+    look.pitch += (clamp(pitch - look.nod, -0.34, 0.13) - look.pitch) * quick
+    uniforms.gaze.value.set(look.yaw, look.pitch, look.head, look.nod)
+  }
   function tick(now: number, force = false) {
     frame = 0
     const awake = !reduce.matches && !state.paused
@@ -398,12 +471,15 @@ export function create_view(
     if (awake || stepping || tweening) frame = requestAnimationFrame(tick)
     // About 30 frames per second keeps breathing and blinking fluid without running the GPU flat out.
     if (!force && now - last < 32 && frame && !tweening) return
-    if (awake) elapsed += Math.max(0, Math.min(0.09, (now - last) / 1000))
+    const dt = Math.max(0, Math.min(0.09, (now - last) / 1000))
+    if (awake) elapsed += dt
     last = now
     uniforms.clock_time.value = elapsed
+    if (awake) gaze(now, dt)
     const blink = elapsed % 10.8
     const distance = Math.min(Math.abs(blink - 2.83), Math.abs(blink - 6.3), Math.abs(blink - 10.05))
-    uniforms.blink.value = awake ? Math.exp(-125 * distance * distance) : 0
+    const startled = (now - look.blink_at) / 1000 - 0.09
+    uniforms.blink.value = awake ? Math.max(Math.exp(-125 * distance * distance), Math.exp(-125 * startled * startled)) : 0
     if (scale && state.phase > 0) uniforms.stride.value = awake ? clamp((now - boarded) / 1000, 0, 1) : 1
     renderer.render(scene, camera)
   }
@@ -479,6 +555,9 @@ export function create_view(
       disposed = true
       cancelAnimationFrame(frame)
       reduce.removeEventListener('change', resume)
+      window.removeEventListener('pointermove', follow)
+      window.removeEventListener('pointerdown', follow)
+      document.documentElement.removeEventListener('mouseleave', lose)
       scene.traverse((item) => {
         if (item instanceof three.Mesh) {
           item.geometry.dispose()

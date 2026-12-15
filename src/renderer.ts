@@ -1,8 +1,38 @@
 import * as three from 'three'
 import { vertex_shader, fragment_shader } from './ink'
-import { caliper_mesh, scale_mesh, stadiometer, tape_mesh } from './instruments'
+import { scale_mesh, stadiometer, tape_mesh } from './instruments'
+import { caliper_mesh, dial_range } from './caliper'
+import { aim, examiner_hand, grip_pose, hold_pose, open_shape, pinch_point, pinch_shape } from './examiner'
+import { build_hand, mix_pose, type hand_mesh } from './hand'
 import { section, type mesh_data } from './mesh'
-import { clamp } from './protocol'
+import { caliper_open, clamp, models } from './protocol'
+
+// The examiner's hand is meshed once, off the main thread when the browser allows it.
+let hand_job: Promise<hand_mesh> | null = null
+function load_hand() {
+  hand_job ??= new Promise<hand_mesh>((resolve) => {
+    const fallback = () => resolve(build_hand())
+    try {
+      const worker = new Worker(new URL('./hand_worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = (event: MessageEvent<hand_mesh>) => {
+        resolve(event.data)
+        worker.terminate()
+      }
+      worker.onerror = () => {
+        worker.terminate()
+        fallback()
+      }
+    } catch {
+      fallback()
+    }
+  })
+  return hand_job
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = clamp((x - a) / (b - a), 0, 1)
+  return t * t * (3 - 2 * t)
+}
 
 export type view_state = {
   angle: number
@@ -16,6 +46,7 @@ export type view_state = {
   posture: boolean
   offset: number
   drop: number
+  grip: number
   paused: boolean
 }
 
@@ -41,8 +72,9 @@ export function create_view(
   const uniforms = {
     tilt: { value: 0 },
     breath: { value: 0 },
-    pinch: { value: 0 },
-    arm_height: { value: target },
+    fold: { value: new three.Vector4() },
+    jaw: { value: new three.Vector4() },
+    mark: { value: new three.Vector4() },
     stature: { value: height },
     clock_time: { value: 0 },
     balance: { value: 0 },
@@ -69,26 +101,206 @@ export function create_view(
   light.position.set(-1, 2, 4)
   scene.add(light, new three.HemisphereLight(0xffffff, 0x809fd4, 1.62))
 
+  // Skinfold procedure: the examiner's left hand and the state of every animated part.
+  const fold_mm = models[height > 170 ? 'man' : 'woman'].values[2]
+  const arm_x = height > 170 ? -21.7 : -19.3
+  let hand: ReturnType<typeof examiner_hand> | null = null
+  let hand_pinch = new three.Vector3()
+  let hand_open = new three.Vector3()
+  const hand_point = new three.Vector3()
+  const hand_scale = height > 170 ? 0.95 : 0.9
+  // The left hand comes from above the fold on the examiner's left, palm down, so the thumb and index
+  // finger show in profile from behind as they close across the fold, as in the reference drawing.
+  const wrist: [number, number] = [-0.9, 0.5]
+  const open_pose = grip_pose(open_shape, wrist)
+  const closed_pose = grip_pose(pinch_shape, wrist)
+  const forearm = new three.Vector3(0, 1, 0)
+  const anchor = new three.Vector3()
+  let disposed = false
+  function orient(mesh: hand_mesh) {
+    if (!hand) return
+    const { point, contact, palm } = pinch_point(mesh, closed_pose)
+    hand_pinch = point
+    hand_open = pinch_point(mesh, open_pose).point
+    // Thumb on the medial side of the fold, index finger on the lateral side.
+    const across = new three.Vector3(1, 0.15, 0)
+    const down = new three.Vector3(0, -1, 0.3)
+    hand.group.quaternion.copy(aim(contact, across, palm, down))
+    forearm.set(0, 1, 0).applyQuaternion(hand.group.quaternion)
+    last_pose = -1
+  }
+  if (caliper)
+    load_hand().then((mesh) => {
+      if (disposed) return
+      hand = examiner_hand(mesh)
+      hand.group.scale.setScalar(hand_scale)
+      hand.group.visible = false
+      body.add(hand.group)
+      orient(mesh)
+      holder = examiner_hand(mesh, true)
+      holder.group.scale.setScalar(hand_scale)
+      // Picking tests a box round the hand rather than its thirty thousand triangles.
+      holder.mesh.raycast = () => {}
+      const grip_box = new three.Mesh(new three.BoxGeometry(7, 7, 11), new three.MeshBasicMaterial({ visible: false }))
+      grip_box.position.set(0, -0.6, -17.4)
+      caliper.frame.add(holder.group, grip_box)
+      hold()
+      if (state) draw(state)
+    })
+  // The right hand holds the caliper by its handles and comes with it: thumb towards the dial, fingers
+  // wrapped round the handles, forearm back and out to the examiner's right.
+  let holder: ReturnType<typeof examiner_hand> | null = null
+  let held = -1
+  function hold(squeeze = 0) {
+    if (!holder) return
+    const key = Math.round(squeeze * 20)
+    if (key === held) return
+    held = key
+    const thumb = new three.Vector3(0, 0.25, 1)
+    const arm = new three.Vector3(-0.8, -0.3, -0.5)
+    const at = new three.Vector3(0.25, -0.4, -17.6)
+    const centre = new three.Vector3(-1.5, -9.5, 2.2)
+    holder.group.quaternion.copy(aim(new three.Vector3(-1, 0, 0), thumb, new three.Vector3(0, 1, 0), arm))
+    holder.group.position.copy(centre).multiplyScalar(hand_scale).applyQuaternion(holder.group.quaternion).negate().add(at)
+    holder.set_pose(hold_pose(squeeze))
+  }
+  const motion = { stroke: 0, grasp: 0, reveal: 0, bite: 0, grip: 6.5 }
+  const rates = { stroke: 1.15, grasp: 0.62, reveal: 1.6, bite: 3.5 }
+  let last_pose = -1
+  const posterior = (y: number) => {
+    const hull = section(data, Math.round(y * 10) / 10, true)
+    let best = hull[0] ?? [arm_x, 0]
+    for (const p of hull) if (p[1] < best[1]) best = p
+    return best
+  }
+  function goals() {
+    const phase = state.phase
+    const grasp = phase >= 2 ? 1 : phase === 1 && motion.stroke >= 1 ? 0.45 : 0
+    return {
+      stroke: phase >= 1 ? 1 : 0,
+      grasp,
+      reveal: phase >= 2 && motion.grasp >= 1 ? 1 : 0,
+      bite: phase >= 3 ? 1 : 0,
+    }
+  }
+  // Moves every procedure part towards its goal; true while something is still moving.
+  let motion_time = performance.now()
+  function advance(now: number) {
+    const dt = clamp((now - motion_time) / 1000, 0, 0.1)
+    motion_time = now
+    if (!caliper || !state) return false
+    const snap = reduce.matches
+    const goal = goals()
+    if (!state.phase) motion.stroke = 0
+    let moving = false
+    for (const key of ['stroke', 'grasp', 'reveal', 'bite'] as const) {
+      const current = motion[key]
+      if (current === goal[key]) continue
+      const step = rates[key] * dt
+      motion[key] = snap ? goal[key] : current + clamp(goal[key] - current, -step, step)
+      if (Math.abs(motion[key] - goal[key]) < 1e-4) motion[key] = goal[key]
+      moving ||= motion[key] !== goal[key]
+    }
+    // One step can unlock the next (the cross finishes, then the hand comes in): look again.
+    const next = goals()
+    moving ||= (['stroke', 'grasp', 'reveal', 'bite'] as const).some((key) => motion[key] !== next[key])
+    const ease = snap ? 1 : 1 - Math.exp(-dt * 14)
+    motion.grip += (state.grip - motion.grip) * ease
+    if (Math.abs(motion.grip - state.grip) < 0.01) motion.grip = state.grip
+    else moving = true
+    pose_fold()
+    return moving
+  }
+  function pose_fold() {
+    if (!caliper) return
+    const { position, phase, reading, offset, drop } = state
+    const [mark_x, mark_z] = posterior(position)
+    // Pencil cross, drawn across then down.
+    uniforms.mark.value.set(mark_x, position, motion.stroke, 0)
+    caliper.mark(mark_x, position, mark_z, phase === 0 || motion.stroke < 1, motion.stroke)
+    // Thumb and index finger: approach (0 to 0.45), touch the skin (to 0.7), pinch and lift (to 1).
+    const g = motion.grasp
+    const grip_y = position + motion.grip
+    const [grip_x, grip_z] = posterior(grip_y)
+    const close = smooth(0.7, 1, g)
+    const lift = (fold_mm > 15 ? 2.7 : 2.3) * close
+    const width = 0.45 + 0.06 * fold_mm
+    uniforms.fold.value.set(grip_x, grip_y, lift, width)
+    if (hand) {
+      hand.group.visible = g > 0.001
+      const pose_key = Math.round(close * 200)
+      if (pose_key !== last_pose) {
+        hand.set_pose(mix_pose(open_pose, closed_pose, close))
+        last_pose = pose_key
+      }
+      const approach = 1 - smooth(0, 0.45, g)
+      const touch = smooth(0.45, 0.7, g)
+      const depth = grip_z - 1.6 * (1 - touch) + 0.25 * touch * (1 - close) - 0.55 * lift
+      anchor.set(grip_x, grip_y, depth).addScaledVector(forearm, 30 * approach * approach)
+      // The open hand straddles the grip point too, so its pads close evenly onto the fold.
+      hand.group.position
+        .copy(hand_point.lerpVectors(hand_open, hand_pinch, close))
+        .multiplyScalar(hand_scale)
+        .applyQuaternion(hand.group.quaternion)
+        .negate()
+        .add(anchor)
+    }
+    // Jaws: open while the examiner squeezes the handles, then the spring closes them on the fold.
+    hold(phase === 2 ? 1 : 0)
+    const mm = reading ?? caliper_open
+    const at_mark = lift * Math.exp(-(motion.grip * motion.grip) / 16)
+    uniforms.jaw.value.set(position, mm / 10, motion.bite * smooth(0.6, 1, 1 - (mm - fold_mm) / 10), 0)
+    caliper.update(
+      mark_x,
+      position,
+      mark_z - 0.5 * at_mark,
+      phase,
+      phase === 2 ? offset : 0,
+      phase === 2 ? drop : 0,
+      Math.min(mm, dial_range + 5),
+      smooth(0, 1, motion.reveal),
+    )
+  }
+
   const ray = new three.Raycaster()
   const cursor = new three.Vector2()
+  const probe = new three.Vector3()
+  function on_screen(point: three.Vector3, rect: DOMRect) {
+    probe.copy(point).applyMatrix4(body.matrixWorld).project(camera)
+    return [((probe.x + 1) / 2) * rect.width, ((1 - probe.y) / 2) * rect.height]
+  }
+  // Distance in centimetres from the pointer to the examiner's hand, from the pinch up the fingers.
+  function hand_distance(x: number, y: number, rect: DOMRect) {
+    if (!hand?.group.visible) return Infinity
+    body.updateMatrixWorld()
+    const [ax, ay] = on_screen(anchor, rect)
+    const [bx, by] = on_screen(probe.copy(anchor).addScaledVector(forearm, 9), rect)
+    const dx = bx - ax
+    const dy = by - ay
+    const t = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+    return (Math.hypot(x - ax - t * dx, y - ay - t * dy) * (camera.right - camera.left)) / rect.width
+  }
   function pick(x: number, y: number) {
     const rect = canvas.getBoundingClientRect()
     const px = (x - rect.left) / rect.width
     const py = (y - rect.top) / rect.height
     const cm_y = camera.top - py * (camera.top - camera.bottom)
-    const cm_x = px * 132 - 66
+    const cm_x = camera.left + px * (camera.right - camera.left)
+    const slack = (16 * (camera.right - camera.left)) / rect.width
     if (index === 0 && state.posture) return 'chin'
     if (index === 1 && state.phase === 1 && cm_y > 0 && cm_y < height && Math.abs(cm_x) < 28)
       return 'balance'
     if (index === 0 && cm_y > height - 24 && cm_y < height && Math.abs(cm_x) < 13 && state.pitch !== 0)
       return 'chin'
+    if (caliper && state.phase === 1)
+      return hand_distance(x - rect.left, y - rect.top, rect) < 3.4 ? 'hand' : ''
     if (!instrument.visible) return ''
     if (
       (tape || (caliper && !state.phase)) &&
-      Math.abs(cm_y - state.position) > 2 + (16 * 132) / rect.width
+      Math.abs(cm_y - state.position) > 2 + slack
     )
       return ''
-    if (meter && Math.abs(cm_y - state.position - 4) > 5 + (16 * 132) / rect.width) return ''
+    if (meter && Math.abs(cm_y - state.position - 4) > 5 + slack) return ''
     function hit(dx: number, dy: number) {
       cursor.set(px * 2 - 1 + (2 * dx) / rect.width, 1 - 2 * py - (2 * dy) / rect.height)
       ray.setFromCamera(cursor, camera)
@@ -118,7 +330,6 @@ export function create_view(
     return ''
   }
 
-  let mark_z = 0
   let last_fit = ''
   let state: view_state
   let frame = 0
@@ -130,9 +341,10 @@ export function create_view(
     frame = 0
     const awake = !reduce.matches && !state.paused
     const stepping = scale && state.phase > 0 && uniforms.stride.value < 1
-    if (awake || stepping) frame = requestAnimationFrame(tick)
+    const tweening = advance(now)
+    if (awake || stepping || tweening) frame = requestAnimationFrame(tick)
     // About 30 frames per second keeps breathing and blinking fluid without running the GPU flat out.
-    if (!force && now - last < 32 && frame) return
+    if (!force && now - last < 32 && frame && !tweening) return
     if (awake) elapsed += Math.max(0, Math.min(0.09, (now - last) / 1000))
     last = now
     uniforms.clock_time.value = elapsed
@@ -143,9 +355,9 @@ export function create_view(
     renderer.render(scene, camera)
   }
   function draw(next: view_state) {
-    const { angle, pitch, phase, position, tension, progress, balance, reading, posture, offset, drop } =
-      next
+    const { angle, pitch, phase, position, tension, progress, balance, reading, posture } = next
     if (scale && phase === 1 && !state?.phase) boarded = performance.now()
+    if (!state) motion.grip = next.grip
     state = next
     uniforms.tilt.value = (pitch * Math.PI) / 180
     uniforms.still.value =
@@ -169,15 +381,7 @@ export function create_view(
     }
     meter?.update(position, position === target, posture)
     scale?.update(reading, phase, balance)
-    if (caliper) {
-      uniforms.pinch.value = phase > 0 ? 1.5 : 0
-      if (last_fit !== String(position)) {
-        mark_z = Math.min(...section(data, position, true).map((p) => p[1]))
-        last_fit = String(position)
-      }
-      const mm = reading ?? 42
-      caliper.update(height > 170 ? -21.7 : -19.3, mark_z, position, phase, offset, drop, mm)
-    }
+    pose_fold()
     cancelAnimationFrame(frame)
     tick(performance.now(), true)
   }
@@ -187,19 +391,30 @@ export function create_view(
   reduce.addEventListener('change', resume)
   const viewport = canvas.closest('.viewport')!
   const subject = canvas.parentElement!
+  // The camera only covers what the viewport shows, plus a margin for zoom and pan transitions, so a
+  // close view gets the full pixel budget instead of a stretched crop of the whole scene.
   function resize() {
     const area = viewport.getBoundingClientRect()
     const rig = subject.getBoundingClientRect()
     const cm = rig.height / 200
     if (cm <= 0) return
-    camera.top = clamp(Math.ceil((rig.bottom - area.top) / cm) + 3, 1, 210)
-    camera.bottom = clamp(Math.floor((rig.bottom - area.bottom) / cm) - 3, -16, camera.top - 1)
+    const pad_x = (0.2 * area.width) / cm
+    const pad_y = (0.12 * area.height) / cm
+    camera.top = clamp(Math.ceil((rig.bottom - area.top) / cm + pad_y), 1, 210)
+    camera.bottom = clamp(Math.floor((rig.bottom - area.bottom) / cm - pad_y), -16, camera.top - 1)
+    camera.left = clamp(Math.floor((area.left - rig.left) / cm - 60 - pad_x), -66, 65)
+    camera.right = clamp(Math.ceil((area.right - rig.left) / cm - 60 + pad_x), camera.left + 1, 66)
     camera.updateProjectionMatrix()
     const span = camera.top - camera.bottom
+    const width = camera.right - camera.left
     canvas.style.top = 200 - camera.top + 'em'
     canvas.style.height = span + 'em'
-    const w = Math.min(1280, Math.ceil(132 * cm * 1.52))
-    const h = Math.round((w * span) / 132)
+    canvas.style.left = 60 + camera.left + 'em'
+    canvas.style.width = width + 'em'
+    // About 1.5 device pixels per CSS pixel, within a budget of 2.6 megapixels.
+    const budget = Math.min(1, Math.sqrt(2.6e6 / (width * span * (cm * 1.52) ** 2)))
+    const w = Math.max(1, Math.round(width * cm * 1.52 * budget))
+    const h = Math.max(1, Math.round((w * span) / width))
     if (canvas.width !== w || canvas.height !== h) renderer.setSize(w, h, false)
   }
   resize()
@@ -208,6 +423,7 @@ export function create_view(
     pick,
     resize,
     dispose() {
+      disposed = true
       cancelAnimationFrame(frame)
       reduce.removeEventListener('change', resume)
       scene.traverse((item) => {

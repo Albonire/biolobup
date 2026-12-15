@@ -12,6 +12,11 @@ import {
   caliper_start,
   caliper_aligned,
   caliper_approach,
+  caliper_needle,
+  caliper_open,
+  grip_start,
+  grip_target,
+  place_grip,
   type dock,
   type model_id,
 } from './protocol'
@@ -69,6 +74,7 @@ export function simulation({
   const [pitch, set_pitch] = use_state(index === 0 ? 9 : 0)
   const [posture, set_posture] = use_state(false)
   const [dock, set_dock] = use_state<dock>(caliper_start)
+  const [grip, set_grip] = use_state(grip_start)
   const align = (next: number) => {
     set_error('')
     set_pitch(next)
@@ -77,15 +83,22 @@ export function simulation({
   const weight = index === 1
   const fold = index === 2
   const tape = index >= 3
-  const timing = phase === 2
+  // The skinfold has one more step than the others: mark, pinch, apply, wait, read.
+  const timing = phase === (fold ? 3 : 2)
   const waist = index === 3
+  const pinching = fold && phase === 1
   const issue =
     weight && phase === 1 && balance !== 0
       ? 'Arrastra el torso hasta centrar el indicador de la báscula.'
-      : fold && phase === 1 && !caliper_aligned(dock)
-        ? 'Las mordazas aún no están sobre la marca. Acerca el plicómetro hasta centrarlas.'
-        : check_position(model, index, position, tension)
-  const ready = !posture && pitch === 0 && !issue && (weight || fold || waist ? phase === 3 : true)
+      : fold && phase === 1 && grip !== grip_target
+        ? 'Toma el pliegue unos 2 cm por encima de la marca: ' +
+          (grip > grip_target ? 'baja' : 'sube') +
+          ' la mano hasta la línea de 2 cm.'
+        : fold && phase === 2 && !caliper_aligned(dock)
+          ? 'Las mordazas aún no están sobre la marca. Acerca el plicómetro hasta centrarlas.'
+          : check_position(model, index, position, tension)
+  const ready =
+    !posture && pitch === 0 && !issue && (weight || waist ? phase === 3 : fold ? phase === 4 : true)
   use_effect(() => {
     if (!tape) return
     let live = true
@@ -129,9 +142,7 @@ export function simulation({
     const settling = Math.exp(-progress * 5)
     reading = weight
       ? value * (1 - 0.044 * settling * Math.cos(progress * 12))
-      : value +
-        Math.max(0, 1 - progress * 3) ** 2 * (42 - value) +
-        0.38 * settling * Math.sin(progress * 27)
+      : caliper_needle(value, caliper_open, progress)
   }
   let instruction = step.instruction
   let label = 'Registrar medida'
@@ -155,14 +166,21 @@ export function simulation({
     if (timing) instruction = 'Mantén al modelo inmóvil mientras se estabiliza la lectura de la báscula.'
   }
   if (fold && !ready) {
-    label = ['Tomar el pliegue', 'Aplicar plicómetro', 'Midiendo…'][phase]
+    label = ['Marcar punto medio', 'Pellizcar el pliegue', 'Soltar el mango', 'Midiendo…'][phase]
     if (phase === 0 && position === target)
-      instruction = 'Toca la marca azul para levantar un pliegue vertical de piel.'
+      instruction = 'El lápiz está en el punto medio. Marca una cruz en la piel para guiar el pliegue.'
     if (phase === 1)
+      instruction =
+        grip === grip_target
+          ? 'Pulgar e índice están 2 cm por encima de la marca. Pellizca la piel y sepárala del músculo.'
+          : 'Arrastra la mano hasta la línea de 2 cm por encima de la cruz.'
+    if (phase === 2) {
       instruction = caliper_aligned(dock)
-        ? 'Las mordazas están centradas sobre la marca. Suelta la presión para medir.'
-        : 'Arrastra el plicómetro hacia el pliegue o usa «Acercar». Centra las mordazas sobre la marca.'
-    if (timing) instruction = 'Sostén el pliegue y espera 3 segundos para leer el espesor en milímetros.'
+        ? 'Las mordazas abarcan el pliegue sobre la cruz. Suelta el mango sin soltar el pliegue.'
+        : 'Arrastra el plicómetro abierto hasta la cruz o usa «Acercar». Las mordazas van perpendiculares al pliegue.'
+      if (!caliper_aligned(dock)) label = 'Aplicar plicómetro'
+    }
+    if (timing) instruction = 'Sigue sujetando el pliegue. La aguja baja mientras la grasa se comprime: espera unos 3 segundos.'
   }
   if (tape && position === target)
     instruction =
@@ -180,7 +198,7 @@ export function simulation({
     instruction = [
       'El tope está en contacto con la coronilla. Comprueba la lectura y regístrala.',
       'La lectura se ha estabilizado. Ya puedes registrar el peso.',
-      'El plicómetro se ha estabilizado. Registra el espesor del pliegue en milímetros.',
+      'La aguja se ha estabilizado. Lee la esfera de frente, sin paralaje, y registra el espesor al 0,1 mm.',
       'La espiración terminó. Registra el perímetro de la cintura.',
       'La cinta rodea la parte más prominente de los glúteos. Registra la circunferencia.',
       'La cinta está en el punto medio del brazo relajado. Registra la circunferencia.',
@@ -191,20 +209,26 @@ export function simulation({
     const timer = window.setInterval(() => {
       const elapsed = (performance.now() - start_time) / (weight ? 1700 : 3000)
       set_progress(Math.min(1, elapsed))
-      if (elapsed >= 1) set_phase(3)
+      if (elapsed >= 1) set_phase(fold ? 4 : 3)
     }, 40)
     return () => window.clearInterval(timer)
-  }, [timing, weight])
+  }, [timing, weight, fold])
   const shift = (next: number) => {
     set_error('')
     if (next === 0 && balance !== 0) sound(true)
     set_balance(next)
   }
   const place_caliper = (next: dock) => {
-    if (phase !== 1) return
+    if (phase !== 2) return
     set_error('')
     if (caliper_aligned(next) && !caliper_aligned(dock)) sound(true)
     set_dock(next)
+  }
+  const move_grip = (next: number) => {
+    if (phase !== 1) return
+    set_error('')
+    if (next === grip_target && grip !== grip_target) sound(true)
+    set_grip(next)
   }
   function restart_breath() {
     if (waist) {
@@ -281,6 +305,8 @@ export function simulation({
           progress,
           dock,
           place_caliper,
+          grip,
+          move_grip,
           tighten,
           balance,
           shift,
@@ -298,6 +324,19 @@ export function simulation({
           </button>
         </div>
         <h1>{step.title}</h1>
+        {fold && (
+          <ol className="substeps" aria-label="Pasos del pliegue">
+            {['Marcar', 'Pellizcar', 'Aplicar', 'Esperar', 'Leer'].map((name, i) => (
+              <li
+                key={name}
+                className={i < phase || (ready && i === 4) ? 'done' : i === phase ? 'current' : ''}
+                aria-current={i === phase ? 'step' : undefined}
+              >
+                <span>{name}</span>
+              </li>
+            ))}
+          </ol>
+        )}
         <button
           className="illustration"
           onClick={show_detail}
@@ -339,14 +378,30 @@ export function simulation({
         )}
         <div className={'measurement' + (ready ? ' valid' : '')}>
           <div>
-            <span>{posture ? 'Inclinación' : 'Lectura'}</span>
+            <span>{posture ? 'Inclinación' : pinching ? 'Pellizco sobre la cruz' : 'Lectura'}</span>
             <div className="digits">
-              {posture ? pitch + '°' : reading === null ? '--,-' : format(reading)}{' '}
-              {!posture && <small>{step.unit}</small>}
+              {posture
+                ? pitch + '°'
+                : pinching
+                  ? format(grip)
+                  : reading === null
+                    ? '--,-'
+                    : format(reading)}{' '}
+              {!posture && <small>{pinching ? 'cm' : step.unit}</small>}
             </div>
           </div>
           {ready && <icons.CheckCircleIcon size={28} weight="fill" />}
           {fold && phase === 1 && (
+            <div className="adjust">
+              <button aria-label="Bajar la mano" onClick={() => move_grip(place_grip(grip - 1))}>
+                <icons.MinusIcon />
+              </button>
+              <button aria-label="Subir la mano" onClick={() => move_grip(place_grip(grip + 1))}>
+                <icons.PlusIcon />
+              </button>
+            </div>
+          )}
+          {fold && phase === 2 && (
             <div className="adjust">
               <button
                 className="approach"

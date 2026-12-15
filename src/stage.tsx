@@ -13,13 +13,16 @@ import {
   clamp,
   format,
   geometry,
+  grip_target,
   place,
+  place_grip,
   steps,
   tension_label,
   type dock,
   type model_id,
 } from './protocol'
 import * as anatomy from './figure'
+import { loupe } from './loupe'
 
 import type { create_view } from './renderer'
 
@@ -44,6 +47,8 @@ type stage_props = view_controls & {
   shift: (value: number) => void
   dock: dock
   place_caliper: (value: dock) => void
+  grip: number
+  move_grip: (value: number) => void
 }
 
 export function stage(props: stage_props) {
@@ -67,14 +72,17 @@ export function stage(props: stage_props) {
     align,
     dock,
     place_caliper,
+    grip,
+    move_grip,
   } = props
   const { height, target, arm, min, max } = geometry(model, index)
   const is_height = index === 0
   const is_weight = index === 1
   const fold = index === 2
   const aligned = position === target
-  const initial_angle = [37, 0, 177, 25, 155, 157][index]
-  const initial_zoom = [1, 1, 3.05, 2.48, 2.48, 3.05][index]
+  const initial_angle = [37, 0, 188, 25, 155, 157][index]
+  const initial_zoom = [1, 1, 4.6, 2.48, 2.48, 3.05][index]
+  const max_zoom = fold ? 6.5 : 3.2
   const handle = use_ref<ReturnType<typeof create_view> | null>(null)
   const { paused, guides, expanded } = view
   const [active, set_active] = use_state('')
@@ -104,7 +112,7 @@ export function stage(props: stage_props) {
   const camera_bottom = is_height ? 'calc(100cqh - 200em - 39px)' : 'calc(54% - ' + target + 'em)'
   const span = arm ? 11 : (index === 3 ? 30 : 37) * (1 - 0.28 * Math.abs(Math.sin(radians)))
   const marker = fold ? 4 : span
-  const change_zoom = (delta: number) => set_zoom((old) => clamp(old + delta, 1, 3.2))
+  const change_zoom = (delta: number) => set_zoom((old) => clamp(old + delta, 1, max_zoom))
   function animate_to(next: number) {
     cancelAnimationFrame(animation.current)
     const begin = performance.now()
@@ -152,8 +160,10 @@ export function stage(props: stage_props) {
     }
     active.set(event.pointerId, [event.clientX, event.clientY])
   }
+  // The skinfold runs mark, pinch, apply, wait (3) and read (4); the others wait in phase 2.
+  const busy = fold ? phase >= 3 : phase === 2 || (phase === 3 && is_weight)
   function pick(event: pointer_event) {
-    if (phase === 2 || (phase === 3 && (fold || is_weight))) return ''
+    if (busy) return ''
     return handle.current?.pick(event.clientX, event.clientY) ?? ''
   }
   function begin(event: pointer_event, tool = pick(event)) {
@@ -177,7 +187,15 @@ export function stage(props: stage_props) {
       id: event.pointerId,
       tool,
       start:
-        tool === 'balance' ? balance : tool === 'chin' ? pitch : tool === 'caliper' ? dock.drop : position,
+        tool === 'balance'
+          ? balance
+          : tool === 'chin'
+            ? pitch
+            : tool === 'caliper'
+              ? dock.drop
+              : tool === 'hand'
+                ? grip
+                : position,
       horizontal: tool === 'caliper' ? dock.offset : tension,
     }
     set_active(tool)
@@ -194,6 +212,8 @@ export function stage(props: stage_props) {
               ? 'ew-resize'
               : tool === 'tape' || tool === 'caliper'
                 ? 'move'
+                : tool === 'hand'
+                  ? 'grab'
                 : tool
                   ? 'ns-resize'
                   : ''
@@ -213,6 +233,8 @@ export function stage(props: stage_props) {
       align(Math.abs(tilt) < 2 ? 0 : tilt)
     } else if (drag.tool === 'balance') {
       shift(balance_after_drag(drag.start, dx * cm))
+    } else if (drag.tool === 'hand') {
+      move_grip(place_grip(drag.start + dy * cm))
     } else if (drag.tool === 'caliper') {
       place_caliper(caliper_after_drag(drag.horizontal, drag.start, dx * cm, dy * cm, radians))
     } else if (drag.tool !== 'scale') {
@@ -231,6 +253,7 @@ export function stage(props: stage_props) {
       (drag.tool === 'scale' && !drag.axis) ||
       (drag.tool === 'mark' && !drag.axis && aligned) ||
       (drag.tool === 'balance' && balance === 0) ||
+      (drag.tool === 'hand' && grip === grip_target) ||
       (drag.tool === 'caliper' && caliper_aligned(dock)) ||
       (drag.tool === 'tape' &&
         !drag.axis &&
@@ -247,6 +270,10 @@ export function stage(props: stage_props) {
       ? format(reading) + ' cm · ' + ('Tensión ' + tension_label(tension).toLowerCase())
       : active === 'height'
         ? format(position) + ' cm'
+        : active === 'hand'
+          ? grip === grip_target
+            ? '2 cm sobre la cruz · Suelta para pellizcar'
+            : format(grip) + ' cm sobre la cruz'
         : active === 'mark' && guides
           ? aligned
             ? 'Punto medio'
@@ -269,8 +296,10 @@ export function stage(props: stage_props) {
         tabIndex={0}
         aria-label={
           fold && phase === 1
-            ? 'Mover el plicómetro con las flechas. Intro para medir cuando las mordazas estén centradas'
-            : 'Girar modelo con las flechas izquierda y derecha'
+            ? 'Subir o bajar la mano con las flechas. Intro para pellizcar a 2 cm de la marca'
+            : fold && phase === 2
+              ? 'Mover el plicómetro con las flechas. Intro para medir cuando las mordazas estén centradas'
+              : 'Girar modelo con las flechas izquierda y derecha'
         }
         onPointerDown={(event) => begin(event)}
         onPointerMove={move_to}
@@ -295,7 +324,18 @@ export function stage(props: stage_props) {
               ),
             )
           }
-          if (fold && phase === 1 && event.key.startsWith('Arrow') && !event.altKey) {
+          if (fold && phase === 1 && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+            event.preventDefault()
+            const step = (event.shiftKey ? 0.1 : 0.5) * (event.key === 'ArrowUp' ? 1 : -1)
+            move_grip(place_grip(grip + step))
+            return
+          }
+          if (fold && phase === 1 && event.key === 'Enter' && grip === grip_target) {
+            event.preventDefault()
+            action()
+            return
+          }
+          if (fold && phase === 2 && event.key.startsWith('Arrow') && !event.altKey) {
             event.preventDefault()
             const step = event.shiftKey ? 0.5 : 2
             const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0
@@ -303,7 +343,7 @@ export function stage(props: stage_props) {
             place_caliper(caliper_nudge(dock, dx, dy))
             return
           }
-          if (fold && phase === 1 && event.key === 'Enter' && caliper_aligned(dock)) {
+          if (fold && phase === 2 && event.key === 'Enter' && caliper_aligned(dock)) {
             event.preventDefault()
             action()
             return
@@ -323,7 +363,7 @@ export function stage(props: stage_props) {
               : 'min(calc(var(--cm) * ' +
                 zoom +
                 '), ' +
-                (fold ? '1.76cqw' : is_weight ? '1.92cqw' : '2.4cqw') +
+                (fold ? '3.4cqw' : is_weight ? '1.92cqw' : '2.4cqw') +
                 ')',
             bottom: posture
               ? 'calc(54% - ' + pivot + 'em)'
@@ -334,7 +374,7 @@ export function stage(props: stage_props) {
               is_weight && zoom > 1
                 ? -Math.min(27, (zoom - 1) * 15) + 'em'
                 : zoom > 1 && arm
-                  ? -arm_x * 0.85 - (fold && phase > 0 ? 16 : 0) + 'em'
+                  ? -arm_x * 0.85 - (fold ? [0, 7, 14, 14, 14][phase] : 0) + 'em'
                   : '0',
           }}
         >
@@ -358,8 +398,9 @@ export function stage(props: stage_props) {
                 balance,
                 reading,
               }}
-              offset={phase === 1 ? dock.offset : 0}
-              drop={phase === 1 ? dock.drop : 0}
+              offset={fold && phase === 2 ? dock.offset : 0}
+              drop={fold && phase === 2 ? dock.drop : 0}
+              grip={grip}
             />
           </div>
           {posture && (
@@ -403,7 +444,7 @@ export function stage(props: stage_props) {
           {guides &&
             !is_height &&
             !is_weight &&
-            (!fold || (phase < 2 && back_visible)) &&
+            (!fold || (phase === 0 && back_visible)) &&
             (!aligned || fold) && (
               <div
                 className="landmark"
@@ -417,6 +458,44 @@ export function stage(props: stage_props) {
                 )}
               </div>
             )}
+          {guides && fold && phase === 1 && back_visible && (
+            <>
+              <div className="grip_span" style={{ bottom: target + 'em', height: grip_target + 'em', marginLeft: arm_x + 'em' }}>
+                <span>2 cm</span>
+              </div>
+              <div
+                className={'instrument grip' + (grip === grip_target ? ' aligned' : '')}
+                style={{ bottom: target + grip + 'em', marginLeft: arm_x + 'em', width: marker + 'em' }}
+                role="slider"
+                tabIndex={0}
+                aria-label="Altura del pellizco sobre la marca"
+                aria-orientation="vertical"
+                aria-valuenow={grip}
+                aria-valuemin={0.5}
+                aria-valuemax={9}
+                aria-valuetext={format(grip) + ' centímetros sobre la marca'}
+                onPointerDown={(event) => {
+                  event.stopPropagation()
+                  begin(event, 'hand')
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && grip === grip_target) {
+                    event.preventDefault()
+                    action()
+                    return
+                  }
+                  const delta = event.key === 'ArrowDown' ? -1 : event.key === 'ArrowUp' ? 1 : 0
+                  if (!delta) return
+                  event.preventDefault()
+                  move_grip(place_grip(grip + delta * (event.shiftKey ? 0.1 : 0.5)))
+                }}
+              >
+                <div className="handle">
+                  <icons.HandGrabbingIcon size={21} weight="bold" />
+                </div>
+              </div>
+            </>
+          )}
           {guides && !posture && !is_weight && (!fold || (phase === 0 && back_visible)) && (
             <div
               className={
@@ -472,14 +551,21 @@ export function stage(props: stage_props) {
         </div>
       </div>
       {feedback && <div className="drag_hint reading_hint">{feedback}</div>}
-      {guides && fold && phase === 1 && back_visible && (
+      {guides && fold && phase === 1 && back_visible && !active && (
         <div className="drag_hint">
-          <icons.ArrowsOutCardinalIcon />{' '}
-          {caliper_aligned(dock) ? 'Suelta para medir' : 'Lleva las puntas a la marca'}
+          <icons.HandGrabbingIcon />{' '}
+          {grip === grip_target ? 'Suelta o pulsa «Pellizcar»' : 'Arrastra la mano a 2 cm de la cruz'}
         </div>
       )}
+      {guides && fold && phase === 2 && back_visible && (
+        <div className="drag_hint">
+          <icons.ArrowsOutCardinalIcon />{' '}
+          {caliper_aligned(dock) ? 'Suelta el mango para medir' : 'Lleva las mordazas abiertas a la cruz'}
+        </div>
+      )}
+      {fold && phase >= 3 && reading !== null && loupe({ reading, settled: phase === 4 })}
       {fold && !back_visible && (
-        <button className="return_view" onClick={() => animate_to(angle + 180 - degrees)}>
+        <button className="return_view" onClick={() => animate_to(angle + 188 - degrees)}>
           Volver al tríceps
         </button>
       )}
@@ -505,7 +591,7 @@ export function stage(props: stage_props) {
         <button
           title="Acercar"
           aria-label="Acercar"
-          disabled={zoom >= 3.2}
+          disabled={zoom >= max_zoom}
           onClick={() => change_zoom(0.4)}
         >
           <icons.MagnifyingGlassPlusIcon />

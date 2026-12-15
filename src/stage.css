@@ -118,3 +118,35 @@
 
 @media(min-width:711px) and (max-width:790px){.toolbar button{width:30px}.toolbar span{margin:0 3px}}
 @media(max-width:799px){.expanded .drag_hint{top:12px}.expanded .reading_hint{top:auto}}
+
+/* Skinfold: 2 cm dimension line from the cross to the pinch, and the hand handle. */
+.grip_span {position:absolute;left:50%;width:0;translate:calc(-50% - 3.2em) 0;border-left:1.5px solid #fff;filter:drop-shadow(0 0 1.5px #1d4c9a);pointer-events:none}
+.grip_span::before,.grip_span::after {content:'';position:absolute;left:-5px;width:9px;border-top:1.5px solid #fff}
+.grip_span::before {top:0}
+.grip_span::after {bottom:0}
+.grip_span span {position:absolute;top:50%;right:7px;translate:0 -50%;white-space:nowrap;font-size:11px;font-weight:700;color:var(--blue);background:#fffffff2;border-radius:6px;padding:2px 6px;filter:none;box-shadow:0 1px 4px #1d4c9a33}
+.grip {--reach:44px;cursor:grab}
+.grip::before {left:100%;right:calc(-1 * var(--reach))}
+.grip .handle {margin-left:var(--reach);cursor:grab}
+.grip.aligned::before {border-top-style:solid;border-color:var(--green)}
+
+/* Magnified caliper dial for the reading at eye level. */
+.loupe {position:absolute;top:14px;right:14px;margin:0;width:clamp(118px,15cqw,168px);padding:9px 9px 8px;background:#ffffffee;border-radius:18px;box-shadow:0 6px 22px #1f3b6626,0 0 0 1px #d7e3f3;animation:loupe .32s ease-out;pointer-events:none}
+@keyframes loupe {from {opacity:0;transform:scale(.86) translateY(-6px)}}
+.loupe svg {display:block;width:100%}
+.loupe .bezel {fill:#24375a}
+.loupe .face {fill:#fbfdff}
+.loupe line {stroke:#1e3555;stroke-width:.7}
+.loupe line.mid {stroke-width:1.2}
+.loupe line.major {stroke-width:2.2}
+.loupe text {font-size:13px;font-weight:650;fill:#1e3555;text-anchor:middle;dominant-baseline:central}
+.loupe text.unit {font-size:10px;fill:#5a7398}
+.loupe .needle {fill:#c0392b;transition:transform .06s linear}
+.loupe .needle circle {fill:#24375a}
+.loupe figcaption {display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-top:6px;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+.loupe figcaption b {font-size:13px;color:#1c2c43}
+.loupe.settled {box-shadow:0 6px 22px #1f3b6626,0 0 0 2px var(--green)}
+.loupe.settled figcaption span {color:var(--green);font-weight:650}
+@media (prefers-reduced-motion: reduce) {.loupe {animation:none}.loupe .needle {transition:none}}
+.loupe figcaption b {white-space:nowrap}
+@media (max-width:710px) {.loupe {top:10px;right:10px;width:112px;padding:7px}.loupe figcaption {flex-direction:column;align-items:center;gap:1px;font-size:10px}}

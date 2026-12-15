@@ -12,6 +12,11 @@
   transition: bottom .32s ease, font-size .32s ease;
 }
 .viewport:active {cursor:grabbing}
+/* A close view runs into the side columns: fade it out there instead of cutting it off. */
+@media (min-width:800px) {.stage:not(.expanded) > .viewport {mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}}
+/* The viewport's own outline would be clipped by the stage, so the stage draws it. */
+.viewport:focus-visible {outline:0}
+.stage:has(> .viewport:focus-visible) {outline:3px solid #5185f0;outline-offset:-3px;border-radius:14px}
 .platform, .platform_top {position:absolute; left:50%; transform:translateX(-50%); border-radius:50%}
 .platform {
   bottom:-8em; width:94em; height:16em;

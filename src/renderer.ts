@@ -75,6 +75,10 @@ export function create_view(
     fold: { value: new three.Vector4() },
     jaw: { value: new three.Vector4() },
     mark: { value: new three.Vector4() },
+    hand_shadow: { value: new three.Vector4() },
+    hand_soft: { value: new three.Vector4() },
+    tool_shadow: { value: new three.Vector4() },
+    tool_soft: { value: new three.Vector4() },
     stature: { value: height },
     clock_time: { value: 0 },
     balance: { value: 0 },
@@ -164,6 +168,28 @@ export function create_view(
     holder.group.position.copy(centre).multiplyScalar(hand_scale).applyQuaternion(holder.group.quaternion).negate().add(at)
     holder.set_pose(hold_pose(squeeze))
   }
+  // Soft shadows on the back of the arm. The light turns with the camera, so it is taken into the
+  // body's frame; each end of a part is lifted off the skin (towards -z) by some height.
+  const sun = new three.Vector3()
+  const turn = new three.Quaternion()
+  const ends = [new three.Vector3(), new three.Vector3()]
+  function shadow(
+    target: three.Vector4,
+    soft: three.Vector4,
+    skin: number,
+    size: [number, number],
+    dark: number,
+  ) {
+    turn.copy(body.quaternion).invert()
+    sun.set(-0.62, 0.82, 0.57).normalize().applyQuaternion(turn)
+    const lit = smooth(0.1, 0.45, -sun.z)
+    const reach = 0.7 / Math.max(-sun.z, 0.35)
+    const [a, b] = ends
+    const ha = Math.max(0, skin - a.z)
+    const hb = Math.max(0, skin - b.z)
+    target.set(a.x - ha * sun.x * reach, a.y - ha * sun.y * reach, b.x - hb * sun.x * reach, b.y - hb * sun.y * reach)
+    soft.set(size[0] + 0.35 * ha, size[1] + 0.35 * hb, dark * lit * Math.exp(-ha / 5), dark * lit * Math.exp(-hb / 5))
+  }
   const motion = { stroke: 0, grasp: 0, reveal: 0, bite: 0, grip: 6.5 }
   const rates = { stroke: 1.15, grasp: 0.62, reveal: 1.6, bite: 3.5 }
   let last_pose = -1
@@ -172,6 +198,23 @@ export function create_view(
     let best = hull[0] ?? [arm_x, 0]
     for (const p of hull) if (p[1] < best[1]) best = p
     return best
+  }
+  // How far the back stands out past the skin of the arm (z) where the hovering hand reaches across
+  // it, from 1.5 to 9 cm towards the spine. On a broad back the scapula is behind the arm.
+  const back_clear = (y: number, x: number, z: number) => {
+    const back = section(data, Math.round(y * 2) / 2, false)
+      .filter((p) => p[1] < 0)
+      .sort((a, b) => a[0] - b[0])
+    let clear = 0
+    for (let i = 0; i + 1 < back.length; i++) {
+      const [a, b] = [back[i], back[i + 1]]
+      for (const at of [a[0], b[0], x + 1.5, x + 9]) {
+        if (at < Math.max(a[0], x + 1.5) || at > Math.min(b[0], x + 9)) continue
+        const back_z = a[1] + ((b[1] - a[1]) * (at - a[0])) / (b[0] - a[0] || 1)
+        clear = Math.max(clear, z - back_z)
+      }
+    }
+    return clear
   }
   function goals() {
     const phase = state.phase
@@ -235,7 +278,8 @@ export function create_view(
       }
       const approach = 1 - smooth(0, 0.45, g)
       const touch = smooth(0.45, 0.7, g)
-      const depth = grip_z - 1.6 * (1 - touch) + 0.25 * touch * (1 - close) - 0.55 * lift
+      const hover = 1.6 + Math.max(0, Math.max(back_clear(grip_y, grip_x, grip_z), back_clear(grip_y + 3, grip_x, grip_z)) - 0.3)
+      const depth = grip_z - hover * (1 - touch) + 0.25 * touch * (1 - close) - 0.55 * lift
       anchor.set(grip_x, grip_y, depth).addScaledVector(forearm, 30 * approach * approach)
       // The open hand straddles the grip point too, so its pads close evenly onto the fold.
       hand.group.position
@@ -244,6 +288,10 @@ export function create_view(
         .applyQuaternion(hand.group.quaternion)
         .negate()
         .add(anchor)
+      // Fingertips at the grip, palm further up the forearm.
+      ends[0].copy(anchor)
+      ends[1].copy(anchor).addScaledVector(forearm, 8 * hand_scale)
+      shadow(uniforms.hand_shadow.value, uniforms.hand_soft.value, grip_z, [1.4, 2.8], hand.group.visible ? 0.2 : 0)
     }
     // Jaws: open while the examiner squeezes the handles, then the spring closes them on the fold.
     hold(phase === 2 ? 1 : 0)
@@ -260,6 +308,11 @@ export function create_view(
       Math.min(mm, dial_range + 5),
       smooth(0, 1, motion.reveal),
     )
+    // Caliper: from just behind the jaw tips to the dial.
+    body.updateMatrixWorld(true)
+    body.worldToLocal(caliper.tool.localToWorld(ends[0].set(0, 0, -1)))
+    body.worldToLocal(caliper.tool.localToWorld(ends[1].set(0, 0.5, -10.6)))
+    shadow(uniforms.tool_shadow.value, uniforms.tool_soft.value, mark_z, [0.8, 2.6], caliper.tool.visible ? 0.18 : 0)
   }
 
   const ray = new three.Raycaster()

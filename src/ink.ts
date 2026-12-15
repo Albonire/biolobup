@@ -138,8 +138,20 @@ export const fragment_shader = `
   uniform vec4 fold;
   // Pencil cross at the midpoint: x, height, visibility.
   uniform vec4 mark;
+  // Shadows of the examiner's left hand and of the caliper on the back of the arm: each a tapered
+  // capsule from (x, y) to (z, w) with radius and darkness at both ends.
+  uniform vec4 hand_shadow;
+  uniform vec4 hand_soft;
+  uniform vec4 tool_shadow;
+  uniform vec4 tool_soft;
   varying float rear;
   ${library}
+  float capsule(vec2 p, vec4 ends, vec4 soft){
+    vec2 ab=ends.zw-ends.xy;
+    float t=clamp(dot(p-ends.xy,ab)/max(dot(ab,ab),1e-4),0.,1.);
+    float r=mix(soft.x,soft.y,t);
+    return mix(soft.z,soft.w,t)*(1.-smoothstep(.2*r,r,length(p-ends.xy-ab*t)));
+  }
   void main() {
     bool male = stature>170.;
     vec3 N = normalize(n);
@@ -173,6 +185,7 @@ export const fragment_shader = `
         float across=(1.-smoothstep(.045,.085,abs(my)))*(1.-smoothstep(.8,.95,abs(mx)));
         float down=(1.-smoothstep(.045,.085,abs(mx)))*(1.-smoothstep(.8,.95,abs(my)));
         value-=.45*mark.z*max(across,down)*rear;
+        value-=max(capsule(surface.xy,hand_shadow,hand_soft),capsule(surface.xy,tool_shadow,tool_soft))*rear;
         // Shade in the valley at the foot of the fold.
         if(fold.z>0.){
           float u=surface.x-fold.x;
@@ -360,7 +373,12 @@ export const prop_fragment = `
       // White coat sleeve: soft folds, a turned cuff with topstitching, fading out like a sketch.
       float along=fabric.y;
       float cloth=.84+.15*wrap+.05*facing;
-      cloth-=.05*sin(along*.55+sin(surface.x*.8)*1.4)*smoothstep(6.,10.,along);
+      // Turning edges darken so the white cotton keeps its outline against the pale ground.
+      cloth-=.24*pow(1.-facing,2.2);
+      // Loose drape: slanted folds that bunch up just above the cuff.
+      float drape=sin(along*.55+sin(surface.x*.8)*1.4)+.6*sin(along*1.3-surface.y*.9+surface.x*.5);
+      cloth-=.045*drape*smoothstep(5.,9.,along);
+      cloth-=.06*(1.-smoothstep(.0,1.4,abs(along-5.6)))*(.5+.5*sin(surface.x*2.1+surface.z*1.7));
       cloth-=.14*(1.-smoothstep(.04,.16,abs(along-4.1)));
       cloth-=.07*(1.-smoothstep(.02,.07,abs(along-.45)))*step(.5,fract(surface.x*1.7+surface.z*1.7));
       cloth-=.07*(1.-smoothstep(.02,.07,abs(along-3.7)))*step(.5,fract(surface.x*1.7+surface.z*1.7));

@@ -77,6 +77,7 @@ export function stadiometer() {
   box(carriage, blue, [5.7, 4, 11], [10, 2, 1], 0.78)
   return {
     group,
+    carriage,
     update(position: number, aligned: boolean, posture: boolean) {
       group.visible = !posture
       carriage.position.y = position
@@ -114,12 +115,17 @@ export function scale_mesh() {
     ctx.fillText('CERO', 192, 94)
   })
   const text = label(group, zero.material, 20, 6.35, [34, 13, -3.92])
+  // The key sinks while the examiner's finger presses it, and dims once the scale is zeroed.
+  function press(depth: number, zeroed: boolean) {
+    key.position.z = -6 - 0.45 * depth
+    text.position.z = -3.92 - 0.45 * depth
+    key.material.color.setHex(zeroed ? 0x6f8db8 : blue)
+  }
   let previous = ''
   function update(reading: number | null, phase: number, balance: number) {
     const value = reading === null ? '--,-' : format(reading)
     if (previous === value + phase + ':' + balance) return
     previous = value + phase + ':' + balance
-    key.visible = text.visible = phase === 0
     const ctx = screen.ctx
     ctx.clearRect(0, 0, 512, 180)
     ctx.fillStyle = phase === 3 ? '#a2f6dc' : '#f2fcff'
@@ -138,7 +144,7 @@ export function scale_mesh() {
     }
     screen.map.needsUpdate = true
   }
-  return { group, update }
+  return { group, update, press, key: new three.Vector3(34, 13, -3.8) }
 }
 
 export function tape_mesh(index: number) {
@@ -176,6 +182,14 @@ export function tape_mesh(index: number) {
   geometry.setAttribute('uv', uv)
   geometry.setIndex(triangles)
   const arm = index === 5
+  let drawn = 0
+  let shown = 1
+  // The tape goes round from the zero end: `share` of the loop is drawn.
+  function reveal(share: number) {
+    shown = share
+    geometry.setDrawRange(0, Math.floor((drawn * share) / 6) * 6)
+    latch.visible = share > 0
+  }
   function fit(data: mesh_data, height: number, tension: number, breath: number, reading: number | null) {
     const hull = section(data, height, arm)
     const every = Math.ceil(hull.length / capacity)
@@ -189,7 +203,6 @@ export function tape_mesh(index: number) {
     const looseness =
       (arm ? 0.32 : 0.42) + Math.max(0, 42 - tension) * 0.048 - Math.max(0, tension - 58) * 0.004
     latch.material.color.setHex(tension < 42 ? blue : tension > 58 ? 0xa94731 : green)
-    const angle = (index === 3 ? -0.25 : index === 4 ? 0.48 : 0.66) + Math.PI * (index === 3 ? 0 : 1)
     const score = ([x, z]: number[]) => x * Math.sin(angle) + z * Math.cos(angle)
     const start = points.reduce((best, p, i) => (score(p) > score(points[best]) ? i : best), 0)
     let distance = 0
@@ -213,9 +226,13 @@ export function tape_mesh(index: number) {
     for (let i = 0; i < 2 * (points.length + 1); i++) {
       uv.setX(i, ((uv.getX(i) + distance / 128) * (reading ?? distance)) / distance)
     }
-    geometry.setDrawRange(0, points.length * 6)
+    drawn = points.length * 6
+    reveal(shown)
     geometry.boundingSphere = new three.Sphere(new three.Vector3(cx, height, cz), arm ? 9 : 26)
     vertices.needsUpdate = uv.needsUpdate = true
   }
-  return { group, fit }
+  // Where the zero end crosses the graduated end, and the way out of the body there.
+  const angle = (index === 3 ? -0.25 : index === 4 ? 0.48 : 0.66) + Math.PI * (index === 3 ? 0 : 1)
+  const outward = new three.Vector3(Math.sin(angle), 0, Math.cos(angle))
+  return { group, fit, reveal, crossing: grip.position, outward }
 }

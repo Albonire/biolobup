@@ -18,11 +18,12 @@ import {
   place_grip,
   steps,
   tension_label,
+  wait_time,
   type dock,
   type model_id,
 } from './protocol'
 import * as anatomy from './figure'
-import { loupe } from './loupe'
+import { display_loupe, loupe, rule_loupe, tape_loupe } from './loupe'
 
 import type { create_view } from './renderer'
 
@@ -32,6 +33,9 @@ export type view_controls = { view: preferences; set_view: (view: preferences) =
 type stage_props = view_controls & {
   model: model_id
   index: number
+  timing: boolean
+  ready: boolean
+  boarding: boolean
   position: number
   tension: number
   phase: number
@@ -55,6 +59,9 @@ export function stage(props: stage_props) {
   const {
     model,
     index,
+    timing,
+    ready,
+    boarding,
     view,
     set_view,
     position,
@@ -113,17 +120,31 @@ export function stage(props: stage_props) {
   const span = arm ? 11 : (index === 3 ? 30 : 37) * (1 - 0.28 * Math.abs(Math.sin(radians)))
   const marker = fold ? 4 : span
   const change_zoom = (delta: number) => set_zoom((old) => clamp(old + delta, 1, max_zoom))
-  function animate_to(next: number) {
+  function animate_to(next: number, time = 380, from = angle) {
     cancelAnimationFrame(animation.current)
     const begin = performance.now()
-    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 380
+    const duration = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : time
+    // Quick turns ease out; a long orbit eases in and out so it starts and lands gently.
+    const curve = (t: number) => (time > 1000 ? t * t * (3 - 2 * t) : 1 - (1 - t) ** 3)
     const tick = (now: number) => {
       const t = clamp((now - begin) / duration, 0, 1)
-      set_angle(angle + (next - angle) * (1 - (1 - t) ** 3))
+      set_angle(from + (next - from) * curve(t))
       if (t < 1) animation.current = requestAnimationFrame(tick)
     }
     animation.current = requestAnimationFrame(tick)
   }
+  // Camera moves that belong to the procedure: the flank turns towards the viewer while it is
+  // palpated, and the view circles the body once to check that the hip tape is level all round.
+  const waist = index === 3
+  const hip = index === 4
+  const angle_now = use_ref(angle)
+  angle_now.current = angle
+  use_effect(() => {
+    const current = angle_now.current
+    if (waist && phase === 1) animate_to(current + (((62 - current) % 360) + 540) % 360 - 180, 900, current)
+    if (waist && phase === 2) animate_to(current + (((initial_angle - current) % 360) + 540) % 360 - 180, 900, current)
+    if (hip && phase === 1) animate_to(current + 360, wait_time(4, 1) - 150, current)
+  }, [waist, hip, phase])
   use_effect(() => {
     const el = viewport.current!
     const wheel = (e: WheelEvent) => {
@@ -160,8 +181,8 @@ export function stage(props: stage_props) {
     }
     active.set(event.pointerId, [event.clientX, event.clientY])
   }
-  // The skinfold runs mark, pinch, apply, wait (3) and read (4); the others wait in phase 2.
-  const busy = fold ? phase >= 3 : phase === 2 || (phase === 3 && is_weight)
+  // Nothing can be dragged while a phase runs on its own, nor once the scale or caliper has settled.
+  const busy = timing || (ready && (is_weight || fold))
   function pick(event: pointer_event) {
     if (busy) return ''
     return handle.current?.pick(event.clientX, event.clientY) ?? ''
@@ -258,7 +279,7 @@ export function stage(props: stage_props) {
       (drag.tool === 'tape' &&
         !drag.axis &&
         index === 3 &&
-        phase === 0 &&
+        phase === 2 &&
         aligned &&
         tension >= 42 &&
         tension <= 58)
@@ -398,6 +419,11 @@ export function stage(props: stage_props) {
                 balance,
                 reading,
               }}
+              on_ready={() => {
+                // A slow camera sweep into the framing of the step once the model is on screen.
+                if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+                  animate_to(initial_angle, 1300, initial_angle - 32)
+              }}
               offset={fold && phase === 2 ? dock.offset : 0}
               drop={fold && phase === 2 ? dock.drop : 0}
               grip={grip}
@@ -444,6 +470,7 @@ export function stage(props: stage_props) {
           {guides &&
             !is_height &&
             !is_weight &&
+            !(waist && phase < 2) &&
             (!fold || (phase === 0 && back_visible)) &&
             (!aligned || fold) && (
               <div
@@ -496,7 +523,7 @@ export function stage(props: stage_props) {
               </div>
             </>
           )}
-          {guides && !posture && !is_weight && (!fold || (phase === 0 && back_visible)) && (
+          {guides && !posture && !is_weight && !(waist && phase < 2) && !(hip && timing) && (!fold || (phase === 0 && back_visible)) && (
             <div
               className={
                 'instrument ' +
@@ -564,6 +591,35 @@ export function stage(props: stage_props) {
         </div>
       )}
       {fold && phase >= 3 && reading !== null && loupe({ reading, settled: phase === 4 })}
+      {is_height && !posture && reading !== null && position - target < 3 &&
+        rule_loupe({
+          reading,
+          settled: ready,
+          caption: phase === 1 ? 'El tope sube al inspirar' : aligned ? 'Tope sobre la coronilla' : 'A la altura del tope',
+        })}
+      {is_weight && phase >= 1 && !boarding && reading !== null &&
+        display_loupe({
+          reading,
+          settled: ready,
+          caption: phase === 1 ? (balance === 0 ? 'Peso centrado' : 'Centra el peso') : 'Estabilizando…',
+          balance: phase === 1 ? balance : null,
+        })}
+      {index >= 3 && aligned && reading !== null && !(waist && phase < 2) &&
+        tape_loupe({
+          reading,
+          settled: ready,
+          caption: waist && timing ? 'Espirando…' : hip && timing ? 'Comprobando el nivel…' : 'Lectura en el cruce',
+        })}
+      {guides && hip && timing && (
+        <div className="drag_hint">
+          <icons.ArrowsClockwiseIcon /> Cinta paralela al suelo en todo el contorno
+        </div>
+      )}
+      {guides && waist && phase === 1 && (
+        <div className="drag_hint">
+          <icons.HandPointingIcon /> Última costilla, cresta ilíaca y punto medio
+        </div>
+      )}
       {fold && !back_visible && (
         <button className="return_view" onClick={() => animate_to(angle + 188 - degrees)}>
           Volver al tríceps

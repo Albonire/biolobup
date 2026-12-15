@@ -13,7 +13,7 @@ export const steps = [
     technique: [
       'Pide que se quite los zapatos y los accesorios que puedan interferir. Los talones deben apoyarse en la base, con las piernas rectas y los hombros relajados.',
       'Alinea la cabeza en el plano de Frankfurt. El borde inferior de la órbita y el borde superior del conducto auditivo deben estar a la misma altura.',
-      'Baja el tope hasta la coronilla, comprimiendo el cabello con suavidad. Lee la escala a la altura del tope.',
+      'Baja el tope hasta la coronilla, comprimiendo el cabello con suavidad. Pide que se estire e inspire hondo: el tope sube un poco. Lee la escala a la altura del tope, con los ojos al mismo nivel, al 0,1 cm.',
     ],
   },
   {
@@ -25,7 +25,7 @@ export const steps = [
     technique: [
       'Usa una superficie firme y plana. Comprueba que la báscula vacía marque cero.',
       'Pide a la persona que suba sin zapatos, con ropa ligera y los bolsillos vacíos.',
-      'Centra ambos pies y distribuye el peso por igual. Espera a que la lectura se estabilice.',
+      'Centra ambos pies y distribuye el peso por igual. Espera a que la lectura se estabilice y registra al 0,1 kg.',
     ],
   },
   {
@@ -48,9 +48,9 @@ export const steps = [
     tool: 'Cinta métrica',
     instruction: 'Desliza la cinta al punto medio entre la última costilla palpable y la cresta ilíaca.',
     technique: [
-      'Localiza en el costado la última costilla palpable y la parte superior del hueso de la cadera. Marca el punto medio.',
+      'De pie al costado, localiza con los dedos la última costilla palpable y la parte superior de la cresta ilíaca. Marca el punto medio.',
       'Rodea la cintura sin comprimir la piel. Comprueba que la cinta esté horizontal por delante y por detrás.',
-      'Con los pies juntos y los brazos relajados, toma la lectura al final de una espiración normal.',
+      'Con los pies juntos y los brazos relajados, pide unas respiraciones normales y lee al final de una espiración normal, al 0,1 cm.',
     ],
   },
   {
@@ -62,7 +62,7 @@ export const steps = [
     technique: [
       'Pide a la persona que junte los pies y relaje los brazos a los lados del cuerpo.',
       'Rodea la cadera a la altura del perímetro máximo de los glúteos. Evita la ropa gruesa.',
-      'Comprueba que la cinta quede paralela al suelo y en contacto con el cuerpo, sin comprimir.',
+      'Comprueba que la cinta quede horizontal en todo el contorno y en contacto con el cuerpo, sin comprimir. Lee al 0,1 cm.',
     ],
   },
   {
@@ -79,6 +79,50 @@ export const steps = [
   },
 ]
 
+// What the learner does in each measurement, in order. The skinfold keeps its five-step procedure.
+export const substeps = [
+  ['Frankfurt', 'Tope', 'Inspirar', 'Leer'],
+  ['Cero', 'Subir', 'Centrar', 'Esperar', 'Leer'],
+  ['Marcar', 'Pellizcar', 'Aplicar', 'Esperar', 'Leer'],
+  ['Palpar', 'Rodear', 'Tensar', 'Espirar', 'Leer'],
+  ['Rodear', 'Tensar', 'Nivelar', 'Leer'],
+  ['Marca', 'Rodear', 'Tensar', 'Leer'],
+]
+// Phase at which each reading is ready, the phases that run on their own, and how long those take.
+export const ready_phase = [2, 3, 4, 4, 2, 0]
+export const wait_phases = [[1], [2], [3], [1, 3], [1], []]
+export function wait_time(index: number, phase: number) {
+  return { '0:1': 2600, '1:2': 1700, '2:3': 3000, '3:1': 3400, '3:3': 3000, '4:1': 3000 }[index + ':' + phase] ?? 1000
+}
+
+// A deep breath straightens the spine and lifts the head piece slightly (NHANES 2007, section 3.4.4):
+// the head piece first rests on the crown this much below the stature recorded at full inspiration.
+export const inhale_rise = 0.3
+
+// The last palpable rib and the top of the iliac crest, at the side, either side of the waist mark.
+export const flank_span = 5.5
+
+export type substep_state = {
+  phase: number
+  position: number
+  tension: number
+  pitch: number
+  posture: boolean
+  boarding: boolean
+}
+// Index of the substep in progress; every earlier one is done.
+export function current_substep(model: model_id, index: number, s: substep_state) {
+  const { target } = geometry(model, index)
+  const placed = s.position === target
+  const taut = s.tension >= 42 && s.tension <= 58
+  if (index === 0) return s.pitch !== 0 || s.posture ? 0 : s.phase === 2 ? 3 : placed ? 2 : 1
+  if (index === 1) return s.phase === 1 ? (s.boarding ? 1 : 2) : s.phase === 0 ? 0 : s.phase + 1
+  if (index === 2) return s.phase
+  if (index === 3) return s.phase < 2 ? 0 : s.phase > 2 ? s.phase : !placed ? 1 : !taut ? 2 : 3
+  if (index === 4) return s.phase > 0 ? s.phase + 1 : !placed ? 0 : !taut ? 1 : 2
+  return !placed ? 1 : !taut ? 2 : 3
+}
+
 export const format = (value: number) => value.toFixed(1).replace('.', ',')
 export const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
@@ -88,14 +132,14 @@ export function geometry(model: model_id, index: number) {
   const arm = index === 2 || index === 5
   const levels =
     model === 'woman' ? [height, 0, 121.5, 105, 83, 121.5] : [height, 0, 131.5, 109.5, 89, 131.5]
-  const target = levels[index]
+  const target = index === 0 ? Math.round((height - inhale_rise) * 10) / 10 : levels[index]
   const reach = arm ? 10 : index === 3 ? 9 : 11
   return {
     height,
     target,
     arm,
     start: index === 0 ? 185 : index === 1 ? 0 : index === 5 ? target + 6 : target + reach - 1,
-    min: index === 0 ? height : target - reach,
+    min: index === 0 ? target : target - reach,
     max: index === 0 ? 200 : target + reach,
   }
 }

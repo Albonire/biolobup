@@ -271,11 +271,14 @@ body:has(.expanded) {overflow:hidden}
 }
 
 /* Sub-steps of the skinfold technique. */
-.substeps {list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 0;padding:0;font-size:12px;font-weight:650;color:var(--muted);counter-reset:sub}
-.substeps li {display:flex;align-items:center;gap:5px;padding:4px 9px 4px 5px;border-radius:999px;background:#f1f5fb;counter-increment:sub}
-.substeps li::before {content:counter(sub);display:grid;place-items:center;width:17px;height:17px;border-radius:50%;background:white;border:1px solid #d3deec;font-size:10px}
-.substeps li.current {background:#e6effe;color:var(--blue)}
-.substeps li.current::before {background:var(--blue);border-color:var(--blue);color:white}
+.substeps {list-style:none;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px;margin:12px 0 0;padding:0;font-size:11.5px;font-weight:650;color:var(--muted)}
+.substeps li {display:flex;flex-direction:column;gap:5px;min-width:0}
+.substeps li::before {content:'';height:4px;border-radius:4px;background:#dfe7f2;transition:background-color .35s}
+.substeps li span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.substeps li.current {color:var(--blue)}
+.substeps li.current::before {background:linear-gradient(90deg,var(--blue) 55%,#9dbcf3);background-size:200% 100%;animation:substep 1.6s ease-in-out infinite alternate}
 .substeps li.done {color:#2f6b57}
-.substeps li.done::before {background:var(--green);border-color:var(--green);color:white}
-@media (max-width:710px) {.substeps {margin:2px 0 10px;font-size:11px;flex-wrap:nowrap}.substeps li {padding:3px 4px}.substeps li.current {padding-right:8px}.substeps li:not(.current) span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+.substeps li.done::before {background:var(--green)}
+@keyframes substep {from {background-position:100% 0} to {background-position:0 0}}
+@media (prefers-reduced-motion: reduce) {.substeps li.current::before {animation:none;background:var(--blue)}}
+@media (max-width:710px) {.substeps {margin:2px 0 10px;font-size:10.5px;gap:4px}}

@@ -17,6 +17,12 @@ import {
   grip_start,
   grip_target,
   place_grip,
+  ready_phase,
+  wait_phases,
+  wait_time,
+  inhale_rise,
+  substeps,
+  current_substep,
   type dock,
   type model_id,
 } from './protocol'
@@ -83,12 +89,19 @@ export function simulation({
   const weight = index === 1
   const fold = index === 2
   const tape = index >= 3
-  // The skinfold has one more step than the others: mark, pinch, apply, wait, read.
-  const timing = phase === (fold ? 3 : 2)
+  const stature = index === 0
+  // Phases that run on their own: the deep breath, the scale settling, the needle creeping, the
+  // palpation of the flank, the expiration and the check that the tape is level all round.
+  const timing = wait_phases[index].includes(phase)
   const waist = index === 3
+  const hip = index === 4
+  // At the waist the landmarks are palpated before the tape goes round.
+  const palpating = waist && phase < 2
   const pinching = fold && phase === 1
   const issue =
-    weight && phase === 1 && balance !== 0
+    palpating || (stature && phase > 0)
+      ? ''
+      : weight && phase === 1 && balance !== 0
       ? 'Arrastra el torso hasta centrar el indicador de la báscula.'
       : fold && phase === 1 && grip !== grip_target
         ? 'Toma el pliegue unos 2 cm por encima de la marca: ' +
@@ -97,8 +110,8 @@ export function simulation({
         : fold && phase === 2 && !caliper_aligned(dock)
           ? 'Las mordazas aún no están sobre la marca. Acerca el plicómetro hasta centrarlas.'
           : check_position(model, index, position, tension)
-  const ready =
-    !posture && pitch === 0 && !issue && (weight || waist ? phase === 3 : fold ? phase === 4 : true)
+  const ready = !posture && pitch === 0 && !issue && phase === ready_phase[index]
+  const substep = current_substep(model, index, { phase, position, tension, pitch, posture, boarding })
   use_effect(() => {
     if (!tape) return
     let live = true
@@ -118,12 +131,18 @@ export function simulation({
   }, [tape, model])
   use_effect(() => {
     if (!weight || phase !== 1) return
-    const timeout = window.setTimeout(() => set_boarding(false), 1000)
+    // The examiner presses CERO first, then the person steps on.
+    const timeout = window.setTimeout(() => set_boarding(false), 1750)
     return () => window.clearTimeout(timeout)
   }, [weight, phase])
+  // Share of the deep breath (stature) or of the expiration (waist) completed.
+  const ease = (t: number) => t * t * (3 - 2 * t)
+  const exhaled = waist ? (phase === 3 ? progress : phase > 3 ? 1 : 0) : 0
   let reading =
     index === 0
-      ? position
+      ? ready
+        ? value
+        : position + (phase === 1 ? inhale_rise * ease(progress) : 0)
       : ready
         ? value
         : weight && phase === 1
@@ -136,9 +155,10 @@ export function simulation({
     const offset =
       circumference(section(data, position, index === 5)) -
       circumference(section(data, target, index === 5))
-    reading = value + offset + slack + (waist ? 1.6 * (1 - progress) : 0)
+    reading = value + offset + slack + (waist ? 1.6 * (1 - exhaled) : 0)
   }
-  if (timing && !tape) {
+  if (palpating) reading = null
+  if (timing && (weight || fold)) {
     const settling = Math.exp(-progress * 5)
     reading = weight
       ? value * (1 - 0.044 * settling * Math.cos(progress * 12))
@@ -146,6 +166,12 @@ export function simulation({
   }
   let instruction = step.instruction
   let label = 'Registrar medida'
+  if (stature && !ready && pitch === 0 && !posture) label = phase === 1 ? 'Inspirando…' : 'Pedir inspiración'
+  if (stature && phase === 0 && pitch === 0 && !posture && position === target)
+    instruction =
+      'El tope descansa sobre la coronilla. Pide que se estire, inspire hondo y mantenga el aire.'
+  if (stature && phase === 1)
+    instruction = 'La inspiración endereza la columna: el tope sube un poco. Mantén la escala a la altura de los ojos.'
   if (index === 0 && (pitch !== 0 || posture)) {
     instruction = posture
       ? 'Arrastra el mentón o el punto azul para nivelar el oído y el borde inferior de la órbita.'
@@ -182,37 +208,51 @@ export function simulation({
     }
     if (timing) instruction = 'Sigue sujetando el pliegue. La aguja baja mientras la grasa se comprime: espera unos 3 segundos.'
   }
-  if (tape && position === target)
+  if (tape && !palpating && position === target)
     instruction =
       tension < 42
         ? 'Tira de la cinta hacia la derecha hasta que toque la piel sin comprimirla.'
         : 'Afloja la cinta hacia la izquierda hasta que deje de comprimir la piel.'
   if (waist && !ready) {
-    label = timing ? 'Espirando…' : 'Iniciar espiración'
-    if (!issue)
+    label = ['Palpar referencias', 'Palpando…', 'Iniciar espiración', 'Espirando…'][phase]
+    if (phase === 0)
+      instruction =
+        'De pie al costado, localiza con los dedos la última costilla palpable y la parte superior de la cresta ilíaca.'
+    if (phase === 1) instruction = 'Palpando el costado: última costilla, cresta ilíaca y punto medio entre ambas.'
+    if (phase === 2 && position !== target)
+      instruction = 'Rodea la cintura y desliza la cinta hasta la marca del punto medio, horizontal por delante y por detrás.'
+    if (phase >= 2 && !issue)
       instruction = timing
-        ? 'Observa el descenso de la lectura al soltar el aire.'
-        : 'Toca la cinta para iniciar una espiración normal.'
+        ? 'Tras unas respiraciones normales, la persona suelta el aire. Lee al final de la espiración.'
+        : 'Pide que respire con normalidad y toca la cinta para leer al final de una espiración.'
+  }
+  if (hip && !ready) label = timing ? 'Comprobando…' : 'Comprobar horizontalidad'
+  if (hip && !ready && !issue) {
+    instruction = timing
+      ? 'Rodea a la persona con la mirada: la cinta debe quedar paralela al suelo en todo el contorno.'
+      : 'Antes de leer, comprueba que la cinta esté horizontal alrededor de todo el cuerpo.'
   }
   if (ready)
     instruction = [
-      'El tope está en contacto con la coronilla. Comprueba la lectura y regístrala.',
+      'Lectura en inspiración máxima. Lee la escala a la altura del tope, con los ojos al mismo nivel, y regístrala.',
       'La lectura se ha estabilizado. Ya puedes registrar el peso.',
       'La aguja se ha estabilizado. Lee la esfera de frente, sin paralaje, y registra el espesor al 0,1 mm.',
-      'La espiración terminó. Registra el perímetro de la cintura.',
-      'La cinta rodea la parte más prominente de los glúteos. Registra la circunferencia.',
+      'La espiración terminó. Lee en el cruce de la cinta, sin comprimir la piel, y registra al 0,1 cm.',
+      'La cinta está horizontal en la parte más prominente de los glúteos. Registra la circunferencia.',
       'La cinta está en el punto medio del brazo relajado. Registra la circunferencia.',
     ][index]
   use_effect(() => {
     if (!timing) return
     const start_time = performance.now()
+    const duration = wait_time(index, phase)
+    set_progress(0)
     const timer = window.setInterval(() => {
-      const elapsed = (performance.now() - start_time) / (weight ? 1700 : 3000)
+      const elapsed = (performance.now() - start_time) / duration
       set_progress(Math.min(1, elapsed))
-      if (elapsed >= 1) set_phase(fold ? 4 : 3)
+      if (elapsed >= 1) set_phase(phase + 1)
     }, 40)
     return () => window.clearInterval(timer)
-  }, [timing, weight, fold])
+  }, [timing, index, phase])
   const shift = (next: number) => {
     set_error('')
     if (next === 0 && balance !== 0) sound(true)
@@ -230,21 +270,23 @@ export function simulation({
     if (next === grip_target && grip !== grip_target) sound(true)
     set_grip(next)
   }
+  // Moving the instrument after a check undoes it: breathe out again, check the level again.
   function restart_breath() {
-    if (waist) {
-      set_phase(0)
+    const back = waist ? Math.min(phase, 2) : hip || stature ? 0 : phase
+    if (back !== phase) {
+      set_phase(back)
       set_progress(0)
     }
   }
   const tighten = (next: number) => {
-    if (timing) return
+    if (timing || palpating) return
     if (next !== tension) restart_breath()
     if (position === target && next >= 42 && next <= 58 && (tension < 42 || tension > 58)) sound(true)
     set_error('')
     set_tension(next)
   }
   const move = (next: number) => {
-    if (timing) return
+    if (timing || palpating) return
     if (next !== position) restart_breath()
     set_error('')
     set_position(next)
@@ -270,7 +312,7 @@ export function simulation({
       set_error(issue)
       sound(false)
     } else if (!ready) {
-      set_phase(waist ? 2 : phase + 1)
+      set_phase(phase + 1)
       sound(true)
     } else {
       sound(true)
@@ -292,6 +334,9 @@ export function simulation({
     <>
       <scene.stage
         {...{
+          timing,
+          ready,
+          boarding,
           index,
           view,
           set_view,
@@ -324,19 +369,17 @@ export function simulation({
           </button>
         </div>
         <h1>{step.title}</h1>
-        {fold && (
-          <ol className="substeps" aria-label="Pasos del pliegue">
-            {['Marcar', 'Pellizcar', 'Aplicar', 'Esperar', 'Leer'].map((name, i) => (
-              <li
-                key={name}
-                className={i < phase || (ready && i === 4) ? 'done' : i === phase ? 'current' : ''}
-                aria-current={i === phase ? 'step' : undefined}
-              >
-                <span>{name}</span>
-              </li>
-            ))}
-          </ol>
-        )}
+        <ol className="substeps" aria-label={'Pasos de ' + step.name.toLowerCase()}>
+          {substeps[index].map((name, i, all) => (
+            <li
+              key={name}
+              className={i < substep || (ready && i === all.length - 1) ? 'done' : i === substep ? 'current' : ''}
+              aria-current={i === substep ? 'step' : undefined}
+            >
+              <span>{name}</span>
+            </li>
+          ))}
+        </ol>
         <button
           className="illustration"
           onClick={show_detail}
@@ -364,7 +407,7 @@ export function simulation({
             />
           </label>
         )}
-        {tape && (
+        {tape && !palpating && (
           <label className="tension">
             Tensión <b>{tension_label(tension)}</b>
             <input
@@ -414,7 +457,7 @@ export function simulation({
               </button>
             </div>
           )}
-          {!ready && !weight && !phase && (
+          {!ready && !timing && (stature || fold ? phase === 0 : tape && !palpating) && (
             <div className="adjust">
               <button
                 aria-label={posture ? 'Bajar mentón' : 'Bajar instrumento'}

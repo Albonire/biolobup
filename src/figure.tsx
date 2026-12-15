@@ -3,7 +3,12 @@ import { download_share, fetch_body, watch_download } from './mesh'
 import type { create_view, view_state } from './renderer'
 import { models, geometry, type model_id } from './protocol'
 
-type figure_props = view_state & { model: model_id; index: number; handle: { current: view | null } }
+type figure_props = view_state & {
+  model: model_id
+  index: number
+  handle: { current: view | null }
+  on_ready?: () => void
+}
 type view = ReturnType<typeof create_view>
 
 export function figure(props: figure_props) {
@@ -58,6 +63,7 @@ export function figure(props: figure_props) {
         observer.observe(el.parentElement!)
         observer.observe(el.closest('.viewport')!)
         set_status('ready')
+        latest.current.on_ready?.()
         // Fetch the other model while the learner works, so switching is instant.
         const other = model === 'woman' ? 'man' : 'woman'
         const idle = window.requestIdleCallback ?? ((task: () => void) => window.setTimeout(task, 1500))

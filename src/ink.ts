@@ -43,6 +43,8 @@ export const vertex_shader = `
   varying vec3 surface;
   varying vec3 n;
   uniform float breath;
+  // Centimetres added at the crown as a deep breath straightens the spine (negative before it).
+  uniform float stretch;
   uniform float clock_time;
   uniform float still;
   uniform float stride;
@@ -103,6 +105,7 @@ export const vertex_shader = `
     float shoulder=smoothstep(.65,.8,h)*(1.-smoothstep(.815,.90,h));
     float arm=details.w;
     p.y+=.32*inhale*max(shoulder,arm*still);
+    p.y+=stretch*smoothstep(.42,1.,h);
     p.x+=.35*free_move*smoothstep(.1,.85,h);
     p.z+=arm*still*(.49*sin(t*1.12+sign(p.x))+.18*cycle)*smoothstep(.0,.35,.8-h);
     p.z+=.43*inhale*smoothstep(.66,.75,h)*(1.-smoothstep(.76,.83,h))*smoothstep(2.,9.,p.z)*(1.-arm);
@@ -162,6 +165,10 @@ export const fragment_shader = `
   uniform vec4 fold;
   // Pencil cross at the midpoint: x, height, visibility.
   uniform vec4 mark;
+  // Waist landmarks marked on the right flank: rib and crest heights, the z of the flank; and how much
+  // of the rib, crest and midpoint marks is drawn.
+  uniform vec4 flank;
+  uniform vec4 flank_show;
   // Shadows of the examiner's left hand and of the caliper on the back of the arm: each a tapered
   // capsule from (x, y) to (z, w) with radius and darkness at both ends.
   uniform vec4 hand_shadow;
@@ -210,6 +217,15 @@ export const fragment_shader = `
         // Areolae and nipples.
         float areola=length(vec2(x-10.,surface.y-129.2));
         value-=.075*(1.-smoothstep(.45,1.3,areola))+.07*(1.-smoothstep(.12,.42,areola));
+      }
+      if(flank_show.w>0. && surface.x<-4. && info.w<.5){
+        float fz=abs(surface.z-flank.z);
+        float dash=1.-smoothstep(.75,1.05,fz);
+        float rib=flank_show.x*(1.-smoothstep(.05,.1,abs(surface.y-flank.x)));
+        float crest=flank_show.y*(1.-smoothstep(.05,.1,abs(surface.y-flank.y)));
+        float mid=flank_show.z*(1.-smoothstep(.06,.11,abs(surface.y-.5*(flank.x+flank.y))))*(1.-smoothstep(1.5,1.8,fz));
+        float cross_=flank_show.z*(1.-smoothstep(.06,.11,fz))*(1.-smoothstep(.45,.6,abs(surface.y-.5*(flank.x+flank.y))));
+        value-=.5*max(max(rib,crest)*dash,max(mid,cross_));
       }
       if(info.w>.5 && surface.x<0.){
         // Cosmetic pencil cross on the back of the arm.

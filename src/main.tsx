@@ -188,7 +188,7 @@ function app() {
       <header>
         <div className="brand">
           <img src="/logo.svg" alt="" />
-          Antro<span>Lab</span>
+          Biolo-b<span>UP</span>
         </div>
         {options}
         <div className="actions">

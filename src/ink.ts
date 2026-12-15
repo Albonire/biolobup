@@ -163,13 +163,17 @@ export const fragment_shader = `
     float wrap = (lit+.5)/1.5;
     float value = .7+.27*wrap-.17*pow(1.-facing,1.6);
     value *= mix(.62, 1., ao);
+    // His skin is a shade darker and more strongly modelled, so the anatomy of the bare torso reads.
+    if(male && info.x<.5) value += .16*(wrap-.62)-.03;
     float h = surface.y/stature;
     float d = info.y;
+    // He is measured bare-chested, in shorts only: nothing is printed above the waistband.
+    if(male && surface.y>stature*.585) d=min(d,-1.5);
     float x = abs(surface.x);
     float z = surface.z;
     float eye = male?166.24:153.43;
     float dy = surface.y-eye;
-    if (h>.72 && h<.87 && info.x<.5){
+    if (!male && h>.72 && h<.87 && info.x<.5){
       float neck=(male?.79:.759)+.105*min(1.,pow(x/(stature*.058),2.));
       float width=(male?.09:.078)+.03*(1.-smoothstep(.706,.781,h));
       float rim=min(min(neck-h,.855-h),width-x/stature);
@@ -178,6 +182,11 @@ export const fragment_shader = `
     float crease=smoothstep(.1,.55,length(fwidth(N)));
     float cheek=length(vec2((x-4.)*.59,(dy+2.3)*.84));
     if(info.x<.5){
+      if(male && z>6.){
+        // Areolae and nipples.
+        float areola=length(vec2(x-10.,surface.y-129.2));
+        value-=.075*(1.-smoothstep(.45,1.3,areola))+.07*(1.-smoothstep(.12,.42,areola));
+      }
       if(info.w>.5 && surface.x<0.){
         // Cosmetic pencil cross on the back of the arm.
         float mx=surface.x-mark.x;
@@ -299,10 +308,14 @@ export const fragment_shader = `
       float hair_value=.3+.16*wrap+.05*fine+.05*clump+.2*sheen+.06*tone;
       hair_value*=mix(.6,1.,ao);
       // Sparse hairline: below full density only scattered hairs remain and the scalp shows between them.
-      float density=smoothstep(.03,.24,edge);
+      // The front edge is crisp; over the ears and at the nape the clipper fades it out over a couple of
+      // centimetres, thinning hair by hair.
+      float sides=smoothstep(.9,1.5,abs(atan(surface.x,surface.z-3.9)));
+      float density=smoothstep(.02,mix(.24,.7,sides),edge);
       float hairs=max(stipple(surface,30.),stipple(surface+.21,19.)*.8)*smoothstep(.0,.04,edge);
-      if(max(density,hairs)<.5) discard;
-      value=hair_value+.06*(1.-density);
+      float grain=hash(floor(surface*24.));
+      if(density<.12+.8*grain && hairs<.5) discard;
+      value=hair_value+.16*(1.-density)*(1.-.5*hairs);
     }else{
       bool female=!male;
       float xx=surface.x/(female?7.85:8.1);

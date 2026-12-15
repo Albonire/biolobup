@@ -268,18 +268,27 @@ function grow_hair(b: body, spec: hair_spec) {
       lift *= (spec.top - scalp_top) / (peak - scalp_top)
     }
   }
-  const base = count(b)
-  pts.forEach((p, i) => {
-    const { t, lock, edge } = shape(p)
-    const q = p.map((x, d) => x + nrm[i][d] * (t > 0 ? t * lift : t))
+  // Only keep what can be seen: faces buried well under the scalp are dropped.
+  const shapes = pts.map(shape)
+  const kept: number[] = []
+  for (let k = 0; k < faces.length; k += 3) {
+    const f = [faces[k], faces[k + 1], faces[k + 2]]
+    if (f.some((i) => shapes[i].edge > -0.3)) kept.push(...f)
+  }
+  const index = new Map<number, number>()
+  for (const i of kept) {
+    if (index.has(i)) continue
+    index.set(i, count(b))
+    const { t, lock, edge } = shapes[i]
+    const q = pts[i].map((x, d) => x + nrm[i][d] * (t > 0 ? t * lift : t))
     b.pos.push(...q)
     b.mat.push(short_hair)
     b.u.push(lock)
     b.v.push(clamp(edge / 3, 0, 1))
     b.w.push(0)
     b.tint.push(0)
-  })
-  for (const f of faces) b.tri.push(base + f)
+  }
+  for (const i of kept) b.tri.push(index.get(i)!)
 }
 
 // A short, side-parted cut for him, replacing the swept-back cap.

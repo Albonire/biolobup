@@ -131,7 +131,8 @@ export function create_view(
     const awake = !reduce.matches && !state.paused
     const stepping = scale && state.phase > 0 && uniforms.stride.value < 1
     if (awake || stepping) frame = requestAnimationFrame(tick)
-    if (!force && now - last < (stepping ? 32 : 60) && frame) return
+    // About 30 frames per second keeps breathing and blinking fluid without running the GPU flat out.
+    if (!force && now - last < 32 && frame) return
     if (awake) elapsed += Math.max(0, Math.min(0.09, (now - last) / 1000))
     last = now
     uniforms.clock_time.value = elapsed

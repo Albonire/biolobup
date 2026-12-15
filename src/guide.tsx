@@ -15,7 +15,7 @@ import {
   type dock,
   type model_id,
 } from './protocol'
-import { circumference, fetch_body, section, type mesh_data } from './mesh'
+import { circumference, fetch_body, section, watch_download, type mesh_data } from './mesh'
 import * as scene from './stage'
 
 export function diagram({ index, model }: { index: number; model: model_id }) {
@@ -87,10 +87,21 @@ export function simulation({
         : check_position(model, index, position, tension)
   const ready = !posture && pitch === 0 && !issue && (weight || fold || waist ? phase === 3 : true)
   use_effect(() => {
-    if (tape)
+    if (!tape) return
+    let live = true
+    const load = () =>
       fetch_body(model)
-        .then(set_data)
-        .catch(() => set_data(undefined))
+        .then((body) => live && set_data(body))
+        .catch(() => live && set_data(undefined))
+    load()
+    // A retry from the viewport can finish the download after a failure here.
+    const stop = watch_download((loaded, share) => {
+      if (loaded === model && share === 1) load()
+    })
+    return () => {
+      live = false
+      stop()
+    }
   }, [tape, model])
   use_effect(() => {
     if (!weight || phase !== 1) return

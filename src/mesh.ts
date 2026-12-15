@@ -38,15 +38,62 @@ export function parse_body(buffer: ArrayBuffer): mesh_data {
 }
 
 const cache = new Map<model_id, Promise<mesh_data>>()
+const progress = new Map<model_id, number>()
+const listeners = new Set<(model: model_id, share: number) => void>()
+
+// Download share (0 to 1) of a model, for loading indicators.
+export function watch_download(listener: (model: model_id, share: number) => void) {
+  listeners.add(listener)
+  return () => void listeners.delete(listener)
+}
+export const download_share = (model: model_id) => progress.get(model) ?? 0
+
+async function read_with_progress(model: model_id, response: Response) {
+  // With a compressed transfer the length counts encoded bytes while the stream yields decoded ones,
+  // so the share would be wrong: the loader then shows an indeterminate bar instead.
+  const encoding = response.headers.get('content-encoding')
+  const total = encoding && encoding !== 'identity' ? 0 : Number(response.headers.get('content-length')) || 0
+  if (!response.body || !total) return response.arrayBuffer()
+  const bytes = new Uint8Array(total)
+  const reader = response.body.getReader()
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    // Guard against a length header that understates the body.
+    if (received + value.length > bytes.length) return concat(bytes.subarray(0, received), value, reader)
+    bytes.set(value, received)
+    received += value.length
+    progress.set(model, received / total)
+    for (const listener of listeners) listener(model, received / total)
+  }
+  return bytes.buffer.slice(0, received)
+}
+
+async function concat(head: Uint8Array, next: Uint8Array, reader: ReadableStreamDefaultReader<Uint8Array>) {
+  const parts = [head.slice(), next]
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value)
+  }
+  return new Blob(parts as BlobPart[]).arrayBuffer()
+}
 
 export function fetch_body(model: model_id) {
   if (!cache.has(model)) {
     const request = fetch('/' + model + '.bin').then(async (response) => {
       if (!response.ok) throw new Error('Model unavailable')
-      return parse_body(await response.arrayBuffer())
+      const body = parse_body(await read_with_progress(model, response))
+      progress.set(model, 1)
+      for (const listener of listeners) listener(model, 1)
+      return body
     })
     cache.set(model, request)
-    request.catch(() => cache.delete(model))
+    request.catch(() => {
+      cache.delete(model)
+      progress.delete(model)
+    })
   }
   return cache.get(model)!
 }

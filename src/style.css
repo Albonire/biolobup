@@ -1,0 +1,259 @@
+:root {
+  font-family: 'Manrope Variable', sans-serif;
+  color: #17253d;
+  background: #eff4fa;
+  --blue: #295fc9;
+  --muted: #596b83;
+  --line: #e0e6ee;
+  --green: #16795c;
+  --header: 70px;
+  --space: clamp(27px, 4.2vw, 82px);
+  --left: clamp(185px, 16vw, 270px);
+  --right: clamp(261px, 21vw, 326px);
+  --pad: clamp(20px, 1.85vw, 30px);
+
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+* {box-sizing: border-box}
+body, h1, h2, h3, p {margin: 0}
+button, input {font: inherit; color: inherit; touch-action: manipulation}
+button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  background: transparent;
+  padding: 0;
+  border: none;
+  border-radius: 10px;
+  font-weight: 650;
+  transition: background .16s, color .16s, box-shadow .16s, transform .16s;
+}
+button:disabled {cursor: default}
+button:active:not(:disabled) {transform: scale(.975)}
+:focus-visible {outline: 3px solid #5185f0; outline-offset: 2px}
+svg {flex: none}
+a {color: var(--blue)}
+header {
+  height: var(--header);
+  display: flex;
+  align-items: center;
+  padding: 0 clamp(20px, 2.8vw, 65px);
+  border-bottom: 1px solid #dce4ef;
+  background: white;
+}
+.brand, .actions, .options, .step_row, .tool, .adjust, .measurement, .choices, .patient, .modal_heading {display: flex; align-items: center}
+.brand {font-size: 23px; letter-spacing: -1.15px; font-weight: 820}
+.brand span {color: var(--blue)}
+.brand img {width: 33px; margin-right: 11px}
+
+.actions {margin-left: auto; gap: 5px; color: #43546a}
+.icon_button {width: 39px; height: 39px; border-radius: 50%; font-size: 23px}
+.actions > span, .toolbar span {width: 1px; height: 24px; background: var(--line); margin: 0 14px 0 10px}
+.summary {padding: 10px 6px; color: #23334d; font-size: 14px; font-weight: 700}
+.summary svg {font-size: 20px}
+header {position: relative}
+header .options {position: absolute; left: 50%; transform: translateX(-50%)}
+.options {padding: 4px; background: #edf2f8; border-radius: 12px; gap: 3px}
+.options button {padding: 8px 19px; color: #52637a; border-radius: 9px; font-size: 14px; gap: 7px}
+.options button svg {font-size: 19px}
+.options button[aria-pressed=true] {color: var(--blue); background: white; box-shadow: 0 1px 4px #21355a1a}
+main {
+  min-height: max(645px, calc(100svh - var(--header)));
+  padding: 30px var(--space);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: var(--left) 1fr var(--right);
+  align-items: center;
+  background: radial-gradient(ellipse 51% 82% at 46% 51%, #e2edfc 0%, #f4f8fe 54%, #fbfcfe 90%);
+}
+main::before, .expanded::before {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(#86a7d05a .8px,transparent .95px) center / 22px 22px;
+  mask-image: radial-gradient(ellipse 36% 82% at 47% 50%, black, transparent);
+  z-index: -1;
+}
+h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
+.sequence {max-width: 222px}
+.sequence h2 {display: flex; align-items: center; gap: 12px; font-size: 16px; margin-bottom: 19px}
+.sequence h2 span {font-size: 13px; color: #687b96; font-weight: 560; letter-spacing: 0}
+.sequence > button {
+  display:flex; position: relative; width:100%; justify-content:start; gap: 15px;
+  font-size: 15px; color: #596b83; font-weight: 580; min-height: clamp(53px,7vh,75px);
+}
+.sequence > button:not(:last-of-type)::after {
+  position: absolute; content:''; width: 1px; height: calc(100% - 35px);
+  top: calc(50% + 17.5px); left: 14px; background:#d2ddea;
+}
+.sequence > button span {display:grid;place-items:center; width:29px;height:29px;color:#63758f;border:1px solid #c6d4e6;border-radius:50%;font-weight:650;font-size:13px;transition:background .2s}
+.sequence > button .done {background:#dceded; color:var(--green); border:0}
+.sequence > button[aria-current] {color:var(--blue);font-weight:780}
+.sequence > button[aria-current] span {background:var(--blue);border:0;color:white;box-shadow:0 0 0 5px #e6effe}
+.reset {margin-top:26px; border-top:1px solid var(--line);padding-top:17px}
+.reset button {font-size:13px;color:#5a6e88;min-height:35px;padding: 0 4px}
+.mobile_menu {display:none}
+.guide {grid-column:3; animation: enter .3s ease-out; position:relative}
+@keyframes enter {from {opacity: .4; transform: translateY(5px)}}
+.step_row, .measurement, .modal_heading {justify-content: space-between}
+.step_row strong {font-size: 12px; font-weight: 760; letter-spacing: 1.55px; text-transform: uppercase; color: #546983}
+.details {color: var(--blue); font-size: 13px; gap: 6px}
+h1 {font-size: clamp(33px, 2.8vw, 44px); margin: 9px 0 0; letter-spacing: -1.55px; font-weight: 780; line-height: 1.22}
+.tool {color: var(--muted); gap: 7px; font-weight: 550; font-size: 14px}
+.tool svg {font-size: 18px}
+.illustration {margin-top: 22px; width: 100%; overflow: hidden; position: relative; display: block; border-radius: 12px; background: #e8f3ff}
+.illustration span {border: 1px solid #dbe4ee; border-radius: 7px; background: #ffffffef; color: #3d5676; position: absolute; bottom: 10px; right: 10px; width: 28px; height: 28px; display: grid; place-items: center}
+.diagram {width: 100%; aspect-ratio: 1.5; background-repeat: no-repeat}
+.illustration .diagram {margin-bottom: -7%}
+.instruction {font-size: 15px; line-height: 1.6; font-weight: 530; color: #3d4d66; margin: 19px 0 22px}
+.instruction.error {color: #984218}
+.measurement {border-top: 1px solid var(--line); padding: 20px 0; color: #1c2c43}
+.measurement span {display: block; font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 4px}
+.digits {font-size: 35px; letter-spacing: -1px; font-weight: 740; line-height: 1.2; font-variant-numeric: tabular-nums}
+.digits small {color: var(--muted); font-size: 18px; letter-spacing: -.2px; font-weight: 600}
+.adjust {gap: 7px; margin-top: 16px}
+.adjust button {border: 1px solid #d8e1ec; background:white; font-size: 18px; height: 36px; width: 36px; border-radius: 9px; box-shadow: 0 1px 3px #192c4709}
+.primary {background: var(--blue); color: white; font-size: 15px; font-weight: 700; width: 100%; height: 50px; gap: 12px; box-shadow: 0 3px 6px #285ec01a; position: relative; overflow: hidden}
+.primary svg {font-size: 19px}
+.primary span {position: absolute; background: #ffffff38; inset: 0 auto 0 0}
+.primary:disabled {background: #526e9f}
+.valid {color: var(--green)}
+.tension {display: block; font-size: 14px; font-weight: 600; color: var(--muted)}
+.tension b {float: right; color: #263d5c}
+.tension input {width: 100%; appearance: none; background: linear-gradient(to right,#d9e2ee 42%,#6fc4aa 42% 58%,#d9e2ee 58%); height: 7px; border-radius: 8px; margin: 16px 0 22px; cursor: pointer; accent-color: var(--blue)}
+dialog {color: inherit; width: min(92vw, 475px); max-height: 92dvh; border: none; border-radius: 22px; padding: 0; box-shadow: 0 14px 70px #0a203136; overscroll-behavior: contain}
+dialog::backdrop {background: #17253d57; backdrop-filter: blur(5px)}
+.modal {padding: 26px; font-size: 15px; line-height: 1.6}
+.modal_heading {margin-bottom: 18px}
+.modal_heading h2 {font-size: 22px; letter-spacing: -.6px}
+.modal .diagram {border-radius: 12px}
+.modal h3 {font-size: 16px; margin: 16px 0 8px}
+.modal ol {padding-left: 21px}
+.modal li {padding-left: 5px; margin-bottom: 10px}
+.modal li::marker {font-weight: 700; color: var(--blue)}
+.modal p, .modal ol {color: #465871; margin-bottom: 20px}
+.choices {gap: 8px}
+.choices button {flex: 1}
+.patient {gap: 10px; font-weight: 700}
+table {width: 100%; border-collapse: collapse; margin: 16px 0}
+th, td {padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 600}
+td {text-align: right; color: var(--muted)}
+.another {width: 100%; margin-top: 15px; color: var(--blue)}
+.menu .sequence {max-width: none; margin-top: 19px}
+.menu .options button {flex:1}
+.menu .sequence > button {min-height:47px}
+@media(hover:hover){
+  .primary:hover:not(:disabled){background:#184ea8}
+  .icon_button:hover,.summary:hover,.adjust button:hover,.toolbar button:hover:not(:disabled){background:#e7effa;color:var(--blue)}
+  .sequence button:hover, .details:hover, .another:hover {color:#164aa5}
+  .sequence > button:hover span {border-color:var(--blue)}
+  .illustration:hover span {color:var(--blue);background:white}
+}
+@media(max-height:800px) {
+  :root {--header:61px}
+  .measurement {padding:15px 0}
+  .instruction {margin:15px 0}
+  .illustration {margin-top:16px}
+  .illustration .diagram {margin-bottom:-12%}
+}
+@media(max-width:1110px) {
+  :root {--left:183px;--right:250px;--space:25px}
+  .sequence > button {gap:11px; font-size:14px}
+  .instruction {font-size:14px}
+  .digits {font-size:30px}
+  .step_row strong {font-size:11px}
+}
+@media(max-width:900px) {
+  :root {--left:0px;--right:248px}
+  aside {display:none}
+  .mobile_menu {display:flex;position:absolute; top:14px; left:14px; padding:7px 11px; font-size:13px; z-index:1; background:white; border:1px solid var(--line)}
+}
+@media(max-width:710px) {
+  :root {--header:58px;--right:0px;--space:16px}
+  header {padding:0 14px}
+  header .options {display:none}
+  .actions {gap:0}
+  .summary {border:none;padding:9px}
+  .actions > span,.summary span {display:none}
+  .brand {font-size:20px}
+  .brand img {width:29px;margin-right:7px}
+  .mobile_menu {top:-46px; left:50%; translate:-50% 0; gap:6px; padding:6px 9px}
+  main {display:flex;flex-direction:column;padding:0;min-height:calc(100svh - var(--header))}
+  .guide {width:100%;background:white;border-top:1px solid #dae5f2;padding:17px 20px max(18px,env(safe-area-inset-bottom));flex:1}
+  h1 {font-size:26px;margin:7px 0 14px;letter-spacing:-.7px}
+  .guide:has(.tension) .instruction {margin-block:9px}
+  .tension input {margin:12px 0 15px}
+  .step_row {justify-content:start;gap:13px}
+  .step_row strong {font-size:10px;letter-spacing:1px}
+  .details {font-size:12px}
+  .illustration {width:93px;position:absolute;right:20px;top:13px;margin:0}
+  .illustration span {width:21px;height:21px;right:3px;bottom:3px}
+  .instruction {font-size:14px;line-height:1.45;margin:12px 0}
+  .measurement {padding:10px 0 14px;min-height:61px}
+  .measurement > div:first-child {display:flex;align-items:center;gap:12px}
+  .measurement span {margin:0}
+  .digits {font-size:25px}
+  .adjust {margin:0}
+  .primary {height:46px}
+  .modal {padding:20px}
+}
+@media(max-width:385px) {
+  .brand {font-size:18px}
+  .brand img {width:25px;margin-right:4px}
+  .icon_button,.summary {width:32px;padding:0}
+  .illustration {width:70px;right:10px}
+  .details {font-size:11px}
+  .measurement span {display:none}
+  .options button {padding-inline:10px}
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before {animation: none !important; transition: none !important}
+}
+@media(min-width:711px) and (max-height:705px) {
+  :root {--header:54px; --right:clamp(245px,22vw,295px)}
+  header .options {padding:3px}
+  .options button {padding-block:6px}
+  main {min-height:max(465px,calc(100svh - var(--header))); padding-block:15px}
+  .sequence > button {min-height:clamp(43px,7.7vh,50px)}
+  .sequence h2 {margin-bottom:10px}
+  .reset {margin-top:16px; padding-top:9px}
+  h1 {margin:6px 0 0; font-size:30px}
+  .instruction {font-size:14px;line-height:1.5;margin:12px 0}
+  .illustration {margin-top:12px}
+  .illustration .diagram {margin-bottom:-17%}
+  .guide:has(.tension) .illustration {width:72px;position:absolute;right:0;top:27px}
+  .guide:has(.tension) .illustration span {display:none}
+  .guide:has(.tension) .instruction {margin-top:19px}
+  .measurement {padding:12px 0}
+  .digits {font-size:30px}
+  .primary {height:44px}
+}
+@media(min-width:711px) and (max-height:535px) {
+  .guide .illustration {width:93px;position:absolute;right:0;top:36px}
+  .guide .illustration span {width:20px;height:20px;right:4px;bottom:4px}
+  .guide .illustration .diagram {margin-bottom:0}
+  .guide h1 {font-size:27px;max-width:60%;margin-top:21px;min-height:63px;display:flex;align-items:center}
+  .guide:has(.tension) .illustration {width:93px;top:36px}
+}
+body:has(.expanded) {overflow:hidden}
+@media(min-width:800px) {
+  .expanded + .guide {position:fixed;right:24px;bottom:28px;z-index:4;background:#ffffffed;padding:16px;width:min(245px,26vw);border-radius:16px;box-shadow:0 6px 26px #34558712}
+  .expanded + .guide :is(.illustration,.step_row) {display:none}
+  .expanded + .guide h1 {font-size:21px;min-height:0;max-width:none;margin:0}
+  .expanded + .guide .instruction {font-size:13px;line-height:1.45;margin:10px 0}
+  .expanded + .guide .measurement {padding:10px 0}
+  .expanded + .guide .digits {font-size:24px}
+  .expanded + .guide .primary {font-size:13px;height:42px}
+}
+@media(max-width:799px) {
+  .expanded + .guide {position:fixed;inset:auto 0 0;min-height:auto;background:#fff;z-index:4;padding:10px 16px}
+  .expanded + .guide :is(.step_row,h1,.illustration,.tension) {display:none}
+  .expanded + .guide .instruction {font-size:13px;margin:0 0 8px}
+  .expanded + .guide .measurement {width:40%;float:left;min-height:42px;border:0;padding:0}
+  .expanded + .guide .measurement :is(.adjust,span,svg) {display:none}
+  .expanded + .guide .digits {font-size:23px}
+  .expanded + .guide .primary {width:60%;font-size:13px;min-height:42px;height:auto;padding:7px}
+  .stage.expanded {bottom:126px}
+}

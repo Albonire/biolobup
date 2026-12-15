@@ -1,0 +1,341 @@
+import { useEffect as use_effect, useState as use_state } from 'react'
+import * as icons from '@phosphor-icons/react'
+import {
+  geometry,
+  models,
+  steps,
+  place,
+  format,
+  check_position,
+  tension_label,
+  type model_id,
+} from './protocol'
+import { circumference, fetch_body, section, type mesh_data } from './mesh'
+import * as scene from './stage'
+
+export function diagram({ index, model }: { index: number; model: model_id }) {
+  const woman = model === 'woman' && index === 0
+  return (
+    <div
+      className="diagram"
+      style={{
+        backgroundImage: woman ? 'url(/head.webp)' : 'url(/guide.webp)',
+        backgroundSize: woman ? '101% auto' : '202% auto',
+        backgroundPosition: woman
+          ? 'center'
+          : (index % 2 ? '100%' : '0%') + ' ' + Math.floor(index / 2) * 50 + '%',
+      }}
+      role="img"
+      aria-label={'Ejemplo de colocación del instrumento para ' + steps[index].name.toLowerCase()}
+    />
+  )
+}
+
+type guide_props = scene.view_controls & {
+  model: model_id
+  index: number
+  save: () => void
+  show_detail: () => void
+  sound: (success: boolean) => void
+  complete: boolean
+}
+
+export function simulation({
+  model,
+  index,
+  save,
+  show_detail,
+  sound,
+  complete,
+  view,
+  set_view,
+}: guide_props) {
+  const step = steps[index]
+  const { start, target } = geometry(model, index)
+  const value = models[model].values[index]
+  const [position, set_position] = use_state(start)
+  const [tension, set_tension] = use_state(15)
+  const [phase, set_phase] = use_state(0)
+  const [progress, set_progress] = use_state(0)
+  const [error, set_error] = use_state('')
+  const [boarding, set_boarding] = use_state(true)
+  const [balance, set_balance] = use_state(-32)
+  const [data, set_data] = use_state<mesh_data>()
+  const [pitch, set_pitch] = use_state(index === 0 ? 9 : 0)
+  const [posture, set_posture] = use_state(false)
+  const align = (next: number) => {
+    set_error('')
+    set_pitch(next)
+    if (next === 0 && pitch !== 0) sound(true)
+  }
+  const weight = index === 1
+  const fold = index === 2
+  const tape = index >= 3
+  const timing = phase === 2
+  const waist = index === 3
+  const issue =
+    weight && phase === 1 && balance !== 0
+      ? 'Arrastra el torso hasta centrar el indicador de la báscula.'
+      : check_position(model, index, position, tension)
+  const ready = !posture && pitch === 0 && !issue && (weight || fold || waist ? phase === 3 : true)
+  use_effect(() => {
+    if (tape)
+      fetch_body(model)
+        .then(set_data)
+        .catch(() => set_data(undefined))
+  }, [tape, model])
+  use_effect(() => {
+    if (!weight || phase !== 1) return
+    const timeout = window.setTimeout(() => set_boarding(false), 1000)
+    return () => window.clearTimeout(timeout)
+  }, [weight, phase])
+  let reading =
+    index === 0
+      ? position
+      : ready
+        ? value
+        : weight && phase === 1
+          ? boarding
+            ? 0
+            : value * (1 - 0.044 - Math.abs(balance) * 0.001)
+          : null
+  if (tape && data && !ready) {
+    const slack = tension < 42 ? (42 - tension) * 0.16 : tension > 58 ? (58 - tension) * 0.065 : 0
+    const offset =
+      circumference(section(data, position, index === 5)) -
+      circumference(section(data, target, index === 5))
+    reading = value + offset + slack + (waist ? 1.6 * (1 - progress) : 0)
+  }
+  if (timing && !tape) {
+    const settling = Math.exp(-progress * 5)
+    reading = weight
+      ? value * (1 - 0.044 * settling * Math.cos(progress * 12))
+      : value +
+        Math.max(0, 1 - progress * 3) ** 2 * (42 - value) +
+        0.38 * settling * Math.sin(progress * 27)
+  }
+  let instruction = step.instruction
+  let label = 'Registrar medida'
+  if (index === 0 && (pitch !== 0 || posture)) {
+    instruction = posture
+      ? 'Arrastra el mentón o el punto azul para nivelar el oído y el borde inferior de la órbita.'
+      : 'Toca la cabeza para alinear la mirada. Después, baja el tope azul hasta la coronilla.'
+    if (pitch === 0)
+      instruction = 'El oído y el borde inferior de la órbita están al mismo nivel. Confirma la postura.'
+    label = posture ? 'Confirmar postura' : 'Alinear cabeza'
+  }
+  if (weight && !ready) {
+    label = ['Poner a cero', 'Comprobar equilibrio', 'Estabilizando…'][phase]
+    if (phase === 1)
+      instruction =
+        balance === 0
+          ? 'El peso está repartido entre los dos pies. Comprueba la lectura.'
+          : 'Arrastra el torso hacia ' +
+            (balance < 0 ? 'la derecha' : 'la izquierda') +
+            ' hasta centrar el indicador.'
+    if (timing) instruction = 'Mantén al modelo inmóvil mientras se estabiliza la lectura de la báscula.'
+  }
+  if (fold && !ready) {
+    label = ['Tomar el pliegue', 'Aplicar plicómetro', 'Midiendo…'][phase]
+    if (phase === 0 && position === target)
+      instruction = 'Toca la marca azul para levantar un pliegue vertical de piel.'
+    if (phase === 1)
+      instruction = 'Arrastra el plicómetro hacia el pliegue. Centra las mordazas sobre la marca y suelta.'
+    if (timing) instruction = 'Sostén el pliegue y espera 3 segundos para leer el espesor en milímetros.'
+  }
+  if (tape && position === target)
+    instruction =
+      tension < 42
+        ? 'Tira de la cinta hacia la derecha hasta que toque la piel sin comprimirla.'
+        : 'Afloja la cinta hacia la izquierda hasta que deje de comprimir la piel.'
+  if (waist && !ready) {
+    label = timing ? 'Espirando…' : 'Iniciar espiración'
+    if (!issue)
+      instruction = timing
+        ? 'Observa el descenso de la lectura al soltar el aire.'
+        : 'Toca la cinta para iniciar una espiración normal.'
+  }
+  if (ready)
+    instruction = [
+      'El tope está en contacto con la coronilla. Comprueba la lectura y regístrala.',
+      'La lectura se ha estabilizado. Ya puedes registrar el peso.',
+      'El plicómetro se ha estabilizado. Registra el espesor del pliegue en milímetros.',
+      'La espiración terminó. Registra el perímetro de la cintura.',
+      'La cinta rodea la parte más prominente de los glúteos. Registra la circunferencia.',
+      'La cinta está en el punto medio del brazo relajado. Registra la circunferencia.',
+    ][index]
+  use_effect(() => {
+    if (!timing) return
+    const start_time = performance.now()
+    const timer = window.setInterval(() => {
+      const elapsed = (performance.now() - start_time) / (weight ? 1700 : 3000)
+      set_progress(Math.min(1, elapsed))
+      if (elapsed >= 1) set_phase(3)
+    }, 40)
+    return () => window.clearInterval(timer)
+  }, [timing, weight])
+  const shift = (next: number) => {
+    set_error('')
+    set_balance(next)
+  }
+  function restart_breath() {
+    if (waist) {
+      set_phase(0)
+      set_progress(0)
+    }
+  }
+  const tighten = (next: number) => {
+    if (timing) return
+    if (next !== tension) restart_breath()
+    if (position === target && next >= 42 && next <= 58 && (tension < 42 || tension > 58)) sound(true)
+    set_error('')
+    set_tension(next)
+  }
+  const move = (next: number) => {
+    if (timing) return
+    if (next !== position) restart_breath()
+    set_error('')
+    set_position(next)
+    if (next === target && position !== target) sound(true)
+  }
+  const action = () => {
+    if (timing) return
+    if (index === 0 && (posture || pitch !== 0)) {
+      if (posture && pitch !== 0) {
+        set_error(
+          pitch > 0
+            ? 'Baja un poco el mentón para nivelar la mirada.'
+            : 'Sube un poco el mentón para nivelar la mirada.',
+        )
+        sound(false)
+      } else {
+        set_error('')
+        set_posture(!posture)
+      }
+      return
+    }
+    if (issue) {
+      set_error(issue)
+      sound(false)
+    } else if (!ready) {
+      set_phase(waist ? 2 : phase + 1)
+      sound(true)
+    } else {
+      sound(true)
+      save()
+    }
+  }
+  const adjust = (delta: number) =>
+    posture
+      ? align(Math.max(-15, Math.min(15, pitch + delta)))
+      : move(
+          place(
+            model,
+            index,
+            position + delta,
+            Math.abs(position + delta - target) < Math.abs(position - target),
+          ),
+        )
+  return (
+    <>
+      <scene.stage
+        {...{
+          index,
+          view,
+          set_view,
+          model,
+          phase,
+          position,
+          tension,
+          reading,
+          move,
+          action,
+          progress,
+          tighten,
+          balance,
+          shift,
+          pitch,
+          posture,
+          align,
+        }}
+      />
+      <article className="card guide">
+        <div className="step_row">
+          <strong>{step.tool}</strong>
+          <button className="details" onClick={show_detail}>
+            <icons.BookOpenIcon size={17} />
+            Ver técnica
+          </button>
+        </div>
+        <h1>{step.title}</h1>
+        <button
+          className="illustration"
+          onClick={show_detail}
+          aria-label="Ampliar ilustración y ver técnica"
+        >
+          {diagram({ index, model })}
+          <span>
+            <icons.ArrowsOutSimpleIcon size={16} />
+          </span>
+        </button>
+        <p className={'instruction' + (error ? ' error' : '')} aria-live="polite">
+          {error || instruction}
+        </p>
+        {weight && phase === 1 && (
+          <label className="tension balance">
+            Equilibrio{' '}
+            <b>{balance === 0 ? 'Centrado' : balance > 0 ? 'Hacia la derecha' : 'Hacia la izquierda'}</b>
+            <input
+              type="range"
+              aria-label="Centrar modelo"
+              min="-45"
+              max="45"
+              value={balance}
+              onChange={(e) => shift(e.target.valueAsNumber)}
+            />
+          </label>
+        )}
+        {tape && (
+          <label className="tension">
+            Tensión <b>{tension_label(tension)}</b>
+            <input
+              type="range"
+              aria-label="Tensión"
+              value={tension}
+              disabled={timing}
+              onChange={(event) => tighten(event.target.valueAsNumber)}
+            />
+          </label>
+        )}
+        <div className={'measurement' + (ready ? ' valid' : '')}>
+          <div>
+            <span>{posture ? 'Inclinación' : 'Lectura'}</span>
+            <div className="digits">
+              {posture ? pitch + '°' : reading === null ? '—' : format(reading)}{' '}
+              {!posture && <small>{step.unit}</small>}
+            </div>
+          </div>
+          {ready && <icons.CheckCircleIcon size={28} weight="fill" />}
+          {!ready && !weight && !phase && (
+            <div className="adjust">
+              <button
+                aria-label={posture ? 'Bajar mentón' : 'Bajar instrumento'}
+                onClick={() => adjust(-1)}
+              >
+                <icons.MinusIcon />
+              </button>
+              <button aria-label={posture ? 'Subir mentón' : 'Subir instrumento'} onClick={() => adjust(1)}>
+                <icons.PlusIcon />
+              </button>
+            </div>
+          )}
+        </div>
+        <button className="primary" onClick={action} disabled={timing}>
+          {timing && <span style={{ width: progress * 100 + '%' }} />}
+          {ready && complete ? 'Finalizar sesión' : label}
+          {timing ? <icons.ClockIcon /> : <icons.ArrowRightIcon weight="bold" />}
+        </button>
+      </article>
+    </>
+  )
+}

@@ -1,0 +1,357 @@
+import {
+  createElement as create_element,
+  useEffect as use_effect,
+  useRef as use_ref,
+  useState as use_state,
+} from 'react'
+import { createRoot as create_root } from 'react-dom/client'
+import * as icons from '@phosphor-icons/react'
+import '@fontsource-variable/manrope'
+import { models, steps, format, type model_id } from './protocol'
+import * as guide from './guide'
+import './style.css'
+import './stage.css'
+
+type records = Record<model_id, number[]>
+type panel = 'help' | 'record' | 'reset' | 'detail' | 'finish' | 'menu'
+const storage_key = 'antro_lab_progress_v1'
+const load_records = (): records => {
+  try {
+    const data = JSON.parse(localStorage.getItem(storage_key) ?? 'null')
+    if (
+      data &&
+      [data.man, data.woman].every(
+        (entry) =>
+          Array.isArray(entry) &&
+          entry.every((i) => Number.isInteger(i) && steps[i]) &&
+          new Set(entry).size === entry.length,
+      )
+    )
+      return data
+  } catch {
+    /* Private browsing may restrict local storage. */
+  }
+  return { woman: [], man: [] }
+}
+function download(model: model_id, saved: number[]) {
+  const lines = ['Modelo;Medición;Valor;Unidad']
+  steps.forEach((step, i) => {
+    if (saved.includes(i))
+      lines.push([models[model].name, step.name, format(models[model].values[i]), step.unit].join(';'))
+  })
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(
+    new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
+  )
+  link.download = 'antropometria_' + model + '.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+}
+
+function pending(saved: number[], after = -1) {
+  const next = steps.findIndex((_, i) => i > after && !saved.includes(i))
+  return next < 0
+    ? Math.max(
+        0,
+        steps.findIndex((_, i) => !saved.includes(i)),
+      )
+    : next
+}
+
+function app() {
+  const [history, set_history] = use_state(load_records)
+  const [model, set_model] = use_state<model_id>('woman')
+  const saved = history[model]
+  const [index, set_index] = use_state(() => pending(saved))
+  const [version, set_version] = use_state(0)
+  const [open, set_open] = use_state<panel | null>(null)
+  const [view, set_view] = use_state({ expanded: false, paused: false, guides: true })
+  const [audio, set_audio] = use_state(true)
+  const [persistent, set_persistent] = use_state(true)
+  const context = use_ref<AudioContext | null>(null)
+  const dialog = use_ref<HTMLDialogElement>(null)
+  const sound = (success: boolean, enabled = audio) => {
+    if (!enabled || !window.AudioContext) return
+    context.current ??= new AudioContext()
+    const ctx = context.current
+    const note = ctx.createOscillator()
+    const volume = ctx.createGain()
+    note.frequency.value = success ? 670 : 265
+    volume.gain.setValueAtTime(0.05, ctx.currentTime)
+    volume.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.25)
+    note.connect(volume).connect(ctx.destination)
+    note.start()
+    note.stop(ctx.currentTime + 0.26)
+  }
+  use_effect(() => {
+    try {
+      localStorage.setItem(storage_key, JSON.stringify(history))
+    } catch {
+      set_persistent(false)
+    }
+  }, [history])
+  use_effect(() => {
+    if (open) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [open])
+  const select = (next: model_id) => {
+    if (model !== next) {
+      set_model(next)
+      set_index(pending(history[next]))
+    }
+    set_open(null)
+  }
+  const save = () => {
+    const next = saved.includes(index) ? saved : [...saved, index]
+    set_history({ ...history, [model]: next })
+    if (next.length === steps.length) set_open('finish')
+    else set_index(pending(next, index))
+  }
+  const labels = {
+    detail: 'Técnica de medición',
+    reset: '¿Reiniciar sesión?',
+    record: 'Registro de medidas',
+    finish: 'Sesión completada',
+    help: 'Guía de uso',
+    menu: 'Sesión',
+  }
+  const options = (
+    <div className="options" aria-label="Modelo">
+      {(['woman', 'man'] as const).map((id) => (
+        <button key={id} aria-pressed={model === id} onClick={() => select(id)}>
+          {id === 'woman' ? <icons.GenderFemaleIcon /> : <icons.GenderMaleIcon />}
+          {models[id].name}
+        </button>
+      ))}
+    </div>
+  )
+  const navigation = (
+    <nav className="sequence" aria-label="Mediciones">
+      <h2>
+        Mediciones <span>{saved.length} / 6</span>
+      </h2>
+      {steps.map((step, i) => (
+        <button
+          key={step.name}
+          aria-current={i === index ? 'step' : undefined}
+          onClick={() => {
+            set_index(i)
+            set_open(null)
+          }}
+        >
+          <span className={saved.includes(i) ? 'done' : ''}>
+            {saved.includes(i) ? <icons.CheckIcon aria-label="Registrado" weight="bold" /> : i + 1}
+          </span>
+          {step.name}
+        </button>
+      ))}
+      <div className="reset">
+        <button onClick={() => set_open('reset')}>
+          <icons.ArrowCounterClockwiseIcon size={17} />
+          Reiniciar sesión
+        </button>
+      </div>
+    </nav>
+  )
+
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <img src="/logo.svg" alt="" />
+          Antro<span>Lab</span>
+        </div>
+        {options}
+        <div className="actions">
+          <button
+            className="icon_button"
+            onClick={() => {
+              sound(true, !audio)
+              set_audio(!audio)
+            }}
+            title={audio ? 'Silenciar' : 'Activar sonido'}
+            aria-label={audio ? 'Silenciar' : 'Activar sonido'}
+          >
+            {audio ? <icons.SpeakerHighIcon /> : <icons.SpeakerSlashIcon />}
+          </button>
+          <button className="icon_button" aria-label="Ayuda" title="Ayuda" onClick={() => set_open('help')}>
+            <icons.QuestionIcon />
+          </button>
+          <span />
+          <button className="summary" aria-label="Registro de medidas" onClick={() => set_open('record')}>
+            <icons.ClipboardTextIcon />
+            <span>Registro</span>
+          </button>
+        </div>
+      </header>
+      <main>
+        <aside>{navigation}</aside>
+        <button className="mobile_menu" onClick={() => set_open('menu')}>
+          <icons.ListBulletsIcon />
+          {index + 1} / 6<icons.CaretDownIcon />
+        </button>
+        <guide.simulation
+          key={model + index + '-' + version}
+          {...{ index, model, save, sound, view, set_view }}
+          complete={saved.length === 5 && !saved.includes(index)}
+          show_detail={() => set_open('detail')}
+        />
+      </main>
+      <dialog
+        ref={dialog}
+        aria-labelledby="dialog_title"
+        onCancel={() => set_open(null)}
+        onClick={(event) => {
+          if (event.target === dialog.current) set_open(null)
+        }}
+      >
+        {open && (
+          <section className={'modal ' + open}>
+            <div className="modal_heading">
+              <h2 id="dialog_title">{labels[open]}</h2>
+              <button className="icon_button" aria-label="Cerrar" onClick={() => set_open(null)}>
+                <icons.XIcon />
+              </button>
+            </div>
+            {open === 'menu' && (
+              <>
+                {options}
+                {navigation}
+              </>
+            )}
+            {open === 'detail' && (
+              <>
+                {guide.diagram({ index, model })}
+                <h3>
+                  {steps[index].name} · {steps[index].tool}
+                </h3>
+                <ol>
+                  {steps[index].technique.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ol>
+                <button className="primary" onClick={() => set_open(null)}>
+                  Volver a la práctica
+                </button>
+              </>
+            )}
+            {open === 'help' && (
+              <>
+                <h3>Práctica guiada</h3>
+                <p>
+                  Antes de medir, explica el procedimiento, pide consentimiento y protege la privacidad de
+                  la persona.
+                </p>
+                <ol>
+                  <li>
+                    Elige un modelo. Sigue los seis pasos o selecciona una medición. En el móvil, abre el
+                    menú de pasos para cambiar de modelo.
+                  </li>
+                  <li>
+                    Arrastra el cuerpo para girarlo o usa las flechas horizontales. Amplía con la rueda del
+                    ratón o con dos dedos.
+                  </li>
+                  <li>
+                    El botón del ojo oculta las guías. La pausa detiene los movimientos de reposo. Usa Esc
+                    para salir de la vista ampliada.
+                  </li>
+                  <li>Abre «Ver técnica» para consultar la postura y las referencias anatómicas.</li>
+                  <li>
+                    Arrastra el instrumento o su control azul. También puedes usar − y + o enfocar el
+                    instrumento y usar las flechas verticales. Pulsa Mayús para afinar el movimiento.
+                  </li>
+                  <li>
+                    Desliza la cinta en vertical para colocarla y en horizontal para ajustar la tensión.
+                    Registra cada medida para avanzar. En «Registro» puedes descargar los resultados del
+                    modelo seleccionado.
+                  </li>
+                </ol>
+                <p>
+                  Los valores son simulados y no tienen uso diagnóstico.{' '}
+                  {persistent
+                    ? 'El progreso se conserva en este navegador.'
+                    : 'El almacenamiento está desactivado. Descarga tu registro antes de salir.'}
+                </p>
+                <h3>Referencias</h3>
+                <p>
+                  <a
+                    href="https://www.who.int/docs/default-source/ncds/ncd-surveillance/steps/part3-section5.pdf"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    OMS · STEPS
+                  </a>{' '}
+                  para estatura, peso, cintura y cadera.{' '}
+                  <a
+                    href="https://wwwn.cdc.gov/nchs/Data/Nhanes3/Manuals/anthro.pdf"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    CDC · NHANES III
+                  </a>{' '}
+                  para brazo y pliegue tricipital.
+                </p>
+              </>
+            )}
+            {open === 'reset' && (
+              <>
+                <p>
+                  Se borrarán las medidas guardadas de este modelo ({models[model].name.toLowerCase()}). El
+                  otro registro se conservará.
+                </p>
+                <div className="choices">
+                  <button onClick={() => set_open(null)}>Cancelar</button>
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      set_history({ ...history, [model]: [] })
+                      set_version(version + 1)
+                      set_index(0)
+                      set_open(null)
+                    }}
+                  >
+                    Reiniciar sesión
+                  </button>
+                </div>
+              </>
+            )}
+            {(open === 'record' || open === 'finish') && (
+              <>
+                <div className="patient">
+                  <icons.UserCircleIcon size={25} />
+                  {models[model].name} · {saved.length} de 6 medidas
+                </div>
+                <table>
+                  <tbody>
+                    {steps.map((step, i) => (
+                      <tr key={step.name}>
+                        <th>{step.name}</th>
+                        <td>
+                          {saved.includes(i)
+                            ? format(models[model].values[i]) + ' ' + step.unit
+                            : 'Pendiente'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p>Datos simulados para práctica educativa.</p>
+                <button className="primary" disabled={!saved.length} onClick={() => download(model, saved)}>
+                  <icons.DownloadSimpleIcon />
+                  Descargar CSV
+                </button>
+                {open === 'finish' && (
+                  <button className="another" onClick={() => select(model === 'woman' ? 'man' : 'woman')}>
+                    Cambiar de modelo
+                    <icons.ArrowRightIcon />
+                  </button>
+                )}
+              </>
+            )}
+          </section>
+        )}
+      </dialog>
+    </>
+  )
+}
+create_root(document.getElementById('root')!).render(create_element(app))

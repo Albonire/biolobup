@@ -1,0 +1,38 @@
+# AntroLab
+
+Simulador web de antropometría para practicar con dos modelos adultos ficticios. Usa React, TypeScript, Three.js y Vite. Las mallas, las ilustraciones y las fuentes se sirven desde el proyecto.
+
+## Ejecución local
+
+Usa Node.js 22.24 o posterior, npm y un navegador con WebGL 2. En la carpeta del proyecto ejecuta `npm ci` para instalar las dependencias y `npm run dev` para iniciar el servidor de desarrollo. La terminal muestra la dirección local.
+
+- `npm test` comprueba la escala de ambas mallas, las secciones del cuerpo y la validación de los instrumentos.
+- `npm run build` comprueba los tipos y genera el sitio estático en `dist/`.
+- `npm run preview` sirve la compilación local.
+
+## Práctica
+
+Selecciona un modelo y sigue las indicaciones. Puedes practicar una medición individual desde el menú. En pantallas pequeñas, el botón con el número de paso abre la secuencia y el selector de modelo.
+
+1. Toca la cabeza, arrastra el mentón o el punto azul hasta nivelar la mirada y confirma la postura. Baja el carro del tallímetro hasta que el tope toque la coronilla.
+2. Pulsa «CERO» en la báscula. Cuando el modelo suba, arrastra el torso hasta centrar el indicador y suelta. Espera a que la lectura se estabilice.
+3. Desliza el marcador por detrás del brazo derecho hasta el punto medio. Tócalo para tomar el pliegue. Arrastra el plicómetro hasta que las mordazas queden centradas en la marca. Suelta y espera la lectura en milímetros.
+4. Arrastra la cinta en vertical hasta el nivel de la cintura. Tira hacia la derecha para tensarla o hacia la izquierda para aflojarla. Toca la cinta ajustada para iniciar la espiración.
+5. Ajusta la altura y la tensión de la cinta en la zona más prominente de la cadera.
+6. Repite el ajuste de la cinta a la altura del punto medio del brazo derecho relajado.
+
+Arrastra el fondo para girar la vista. Para ampliar, usa la rueda del ratón, dos dedos o los botones de zoom. La alineación de la cabeza fija la vista de perfil. El icono del ojo permite ocultar las guías y los controles azules. La vista ampliada, la pausa de los movimientos de reposo y la visibilidad de las guías se conservan entre mediciones durante la sesión. Pulsa Esc para salir de la vista ampliada.
+
+También puedes usar los botones de ajuste y los deslizadores del panel. Con el instrumento enfocado, usa las flechas verticales para ajustar su altura y Mayús para avanzar de 0,1 en 0,1 cm. Las flechas horizontales giran la vista cuando el foco está en la escena.
+
+El navegador guarda las mediciones completadas de cada modelo. El registro se puede descargar como CSV. Reiniciar elimina solo el progreso del modelo seleccionado.
+
+## Modelos y alcance
+
+Las mallas adaptan la base HM08, las proporciones y los pesos de [MakeHuman Community](https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data), publicados bajo [CC0](https://www.makehumancommunity.org/mpfb/faq/build_other_chargen.html). Se ajustaron la postura, la indumentaria, el cabello y las dimensiones para la práctica. Los archivos de `references/` conservan los retratos de la versión anterior y no se distribuyen con la aplicación.
+
+El visor usa geometría 3D para los instrumentos y detecta los puntos de contacto del ratón o el dedo mediante rayos desde la cámara. Cada pieza se mueve en los ejes que corresponden al ejercicio. La respiración, la mirada, el parpadeo y el paso sobre la plataforma se animan mediante deformación de la malla. El visor respeta la preferencia de movimiento reducido.
+
+La cinta sigue la envolvente convexa de la sección horizontal de cada malla. Las lecturas intermedias varían con la posición y la tensión. Los valores de referencia de `src/protocol.ts`, la respiración, el equilibrio y el pliegue son simulaciones didácticas. El programa no mide personas reales ni interpreta resultados clínicos.
+
+La guía adapta [OMS STEPS, mediciones físicas](https://www.who.int/docs/default-source/ncds/ncd-surveillance/steps/part3-section5.pdf) para estatura, peso, cintura y cadera, y el [manual de antropometría NHANES III de los CDC](https://wwwn.cdc.gov/nchs/Data/Nhanes3/Manuals/anthro.pdf) para el perímetro del brazo y el pliegue tricipital. Las ilustraciones son orientativas.

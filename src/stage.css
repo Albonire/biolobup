@@ -185,3 +185,4 @@
 .drag_hint.breathing svg {animation:breathe 2.6s ease-in-out infinite}
 .drag_hint.breathing.out svg {animation-duration:3s;animation-direction:reverse}
 @keyframes breathe {0%,100% {transform:scale(.82);opacity:.6} 50% {transform:scale(1.18);opacity:1}}
+.stage.waiting :is(.subject ~ *, .drag_hint, .return_view) {visibility:hidden}

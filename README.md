@@ -1,4 +1,4 @@
-# AntroLab
+# Biolo-bUP
 
 Simulador web de antropometría para practicar con dos modelos adultos ficticios. Usa React, TypeScript, Three.js y Vite. Las mallas, las ilustraciones y las fuentes se sirven desde el proyecto.
 
@@ -13,7 +13,7 @@ Usa Node.js 22.12 o posterior, npm y un navegador con WebGL 2. En la carpeta del
 
 ## Práctica
 
-Selecciona un modelo y sigue las indicaciones. Puedes practicar una medición individual desde el menú. En pantallas pequeñas, el botón con el número de paso abre la secuencia y el selector de modelo.
+Selecciona un modelo y sigue las indicaciones. Puedes practicar una medición individual desde el menú. En pantallas pequeñas, el botón «Paso n/6» del encabezado abre la secuencia, el selector de modelo y el reinicio.
 
 Cada medición muestra sus subpasos en el panel, con el actual resaltado, y una lupa de lectura en la esquina de la escena cuando el instrumento está en su sitio: la escala del tallímetro junto al tope, la pantalla de la báscula, la esfera del plicómetro o el cruce de la cinta. Las manos del examinador sostienen cada instrumento.
 
@@ -37,7 +37,7 @@ Arrastra el fondo para girar la vista. Para ampliar, usa la rueda del ratón, do
 
 También puedes usar los botones de ajuste y los deslizadores del panel. Con el instrumento enfocado, usa las flechas verticales para ajustar su altura y Mayús para avanzar de 0,1 en 0,1 cm. Las flechas horizontales giran la vista cuando el foco está en la escena. En el pliegue, las flechas verticales suben y bajan la mano e Intro pellizca cuando está a 2 cm; mientras colocas el plicómetro, las flechas lo desplazan (Mayús para pasos finos, Alt para girar la vista) e Intro mide cuando está centrado.
 
-El navegador guarda las mediciones completadas de cada modelo. Un aviso confirma cada registro y, en los teléfonos compatibles con sonido activado, una vibración breve acompaña los aciertos y los errores. El registro muestra el IMC y los cocientes cintura/cadera y cintura/estatura cuando están las medidas necesarias, y se puede descargar como CSV. Estos índices son solo aritmética: la aplicación no los interpreta. Reiniciar elimina solo el progreso del modelo seleccionado.
+El navegador guarda las mediciones completadas de cada modelo. Un aviso confirma cada registro y, en los teléfonos compatibles con sonido activado, una vibración breve acompaña los aciertos y los errores. El registro muestra el IMC y los cocientes cintura/cadera y cintura/estatura cuando están las medidas necesarias, y se puede descargar como CSV. Estos índices son solo aritmética: la aplicación no los interpreta. Reiniciar pide confirmación, indica cuántas medidas se borrarán y elimina solo el progreso del modelo seleccionado. El CSV se descarga como `biolo-bup_antropometria_mujer.csv` o `biolo-bup_antropometria_hombre.csv`. El progreso guardado con el nombre anterior de la aplicación se recupera al abrirla.
 
 ## Modelos y alcance
 
@@ -47,7 +47,7 @@ Las mallas adaptan la base HM08, las proporciones y los pesos de [MakeHuman Comm
 
 Los archivos de `references/` conservan los retratos de la versión anterior y no se distribuyen con la aplicación.
 
-El visor usa geometría 3D para los instrumentos y detecta los puntos de contacto del ratón o el dedo mediante rayos desde la cámara. Cada pieza se mueve en los ejes que corresponden al ejercicio. La respiración, la mirada, el parpadeo y el paso sobre la plataforma se animan mediante deformación de la malla. Las manos del examinador se generan por procedimiento a partir de un campo de distancia con signo, en un Web Worker para no bloquear la interfaz; la mano izquierda pellizca el pliegue, que el sombreador levanta de la piel, y la derecha sostiene el plicómetro por los mangos. En las demás mediciones, una mano descansa sobre el tope del tallímetro, un dedo pulsa la tecla de cero, dos manos sujetan la cinta junto al cruce y otra palpa el costado. La cinta se enrolla alrededor del cuerpo desde el extremo cero al aparecer. Ambas, junto con el plicómetro, proyectan sombras suaves sobre el brazo. El visor respeta la preferencia de movimiento reducido.
+El visor usa geometría 3D para los instrumentos y detecta los puntos de contacto del ratón o el dedo mediante rayos desde la cámara. Cada pieza se mueve en los ejes que corresponden al ejercicio. La respiración, la mirada, el parpadeo y el paso sobre la plataforma se animan mediante deformación de la malla. Las manos del examinador se generan por procedimiento a partir de un campo de distancia con signo, en un Web Worker para no bloquear la interfaz; la mano izquierda pellizca el pliegue desde arriba y por detrás, con el antebrazo subiendo hacia el examinador para no atravesar la espalda, y la derecha sostiene el plicómetro por los mangos con el antebrazo hacia abajo. El sombreador levanta el pliegue de la piel. En las demás mediciones, una mano descansa sobre el tope del tallímetro, un dedo pulsa la tecla de cero, dos manos sujetan la cinta junto al cruce y otra palpa el costado. La cinta se enrolla alrededor del cuerpo desde el extremo cero al aparecer. Ambas, junto con el plicómetro, proyectan sombras suaves sobre el brazo. El visor respeta la preferencia de movimiento reducido.
 
 La cinta sigue la envolvente convexa de la sección horizontal de cada malla. Las lecturas intermedias varían con la posición y la tensión. Los valores de referencia de `src/protocol.ts`, la respiración, el equilibrio y el pliegue son simulaciones didácticas. El programa no mide personas reales ni interpreta resultados clínicos.
 

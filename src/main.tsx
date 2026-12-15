@@ -14,10 +14,12 @@ import './stage.css'
 
 type records = Record<model_id, number[]>
 type panel = 'help' | 'record' | 'reset' | 'detail' | 'finish' | 'menu'
-const storage_key = 'antro_lab_progress_v1'
+const storage_key = 'biolo_bup_progress_v1'
+// Progress saved before the app was renamed.
+const legacy_key = 'antro_lab_progress_v1'
 const load_records = (): records => {
   try {
-    const data = JSON.parse(localStorage.getItem(storage_key) ?? 'null')
+    const data = JSON.parse(localStorage.getItem(storage_key) ?? localStorage.getItem(legacy_key) ?? 'null')
     if (
       data &&
       [data.man, data.woman].every(
@@ -60,7 +62,7 @@ function download(model: model_id, saved: number[]) {
   link.href = URL.createObjectURL(
     new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }),
   )
-  link.download = 'antropometria_' + model + '.csv'
+  link.download = 'biolo-bup_antropometria_' + models[model].name.toLowerCase() + '.csv'
   link.click()
   setTimeout(() => URL.revokeObjectURL(link.href), 1000)
 }
@@ -85,7 +87,7 @@ function app() {
   const [view, set_view] = use_state({ expanded: false, paused: false, guides: true })
   const [audio, set_audio] = use_state(true)
   const [persistent, set_persistent] = use_state(true)
-  const [notice, set_notice] = use_state<{ text: string; key: number } | null>(null)
+  const [notice, set_notice] = use_state<{ text: string; key: number; kind?: 'info' } | null>(null)
   use_effect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => set_notice(null), 2600)
@@ -111,6 +113,7 @@ function app() {
   use_effect(() => {
     try {
       localStorage.setItem(storage_key, JSON.stringify(history))
+      localStorage.removeItem(legacy_key)
     } catch {
       set_persistent(false)
     }
@@ -154,6 +157,17 @@ function app() {
       ))}
     </div>
   )
+  const step_chip = (place: string) => (
+    <button
+      className={'mobile_menu ' + place}
+      aria-label={'Paso ' + (index + 1) + ' de ' + steps.length + ': ' + steps[index].name + '. Abrir el menú de la sesión'}
+      onClick={() => set_open('menu')}
+    >
+      <icons.ListBulletsIcon />
+      <span>Paso</span> {index + 1}/{steps.length}
+      <icons.CaretDownIcon />
+    </button>
+  )
   const navigation = (
     <nav className="sequence" aria-label="Mediciones">
       <h2>
@@ -190,6 +204,7 @@ function app() {
           <img src="/logo.svg" alt="" />
           Biolo-b<span>UP</span>
         </div>
+        {step_chip('in_header')}
         {options}
         <div className="actions">
           <button
@@ -215,11 +230,7 @@ function app() {
       </header>
       <main>
         <aside>{navigation}</aside>
-        <button className="mobile_menu" onClick={() => set_open('menu')}>
-          <icons.ListBulletsIcon />
-          {index + 1} / {steps.length}
-          <icons.CaretDownIcon />
-        </button>
+        {step_chip('on_stage')}
         <guide.simulation
           key={model + index + '-' + version}
           {...{ index, model, save, sound, view, set_view }}
@@ -229,8 +240,8 @@ function app() {
       </main>
       <div className="toast_area" aria-live="polite">
         {notice && (
-          <div className="toast" key={notice.key}>
-            <icons.CheckCircleIcon weight="fill" />
+          <div className={'toast' + (notice.kind ? ' ' + notice.kind : '')} key={notice.key}>
+            {notice.kind ? <icons.ArrowCounterClockwiseIcon weight="bold" /> : <icons.CheckCircleIcon weight="fill" />}
             {notice.text}
           </div>
         )}
@@ -244,7 +255,7 @@ function app() {
         }}
       >
         {open && (
-          <section className={'modal ' + open}>
+          <section className={'modal modal_' + open}>
             <div className="modal_heading">
               <h2 id="dialog_title">{labels[open]}</h2>
               <button className="icon_button" aria-label="Cerrar" onClick={() => set_open(null)}>
@@ -339,21 +350,30 @@ function app() {
             {open === 'reset' && (
               <>
                 <p>
-                  Se borrarán las medidas guardadas de este modelo ({models[model].name.toLowerCase()}). El
-                  otro registro se conservará.
+                  {saved.length
+                    ? 'Se borrarán ' +
+                      (saved.length === 1 ? 'la medida guardada' : 'las ' + saved.length + ' medidas guardadas') +
+                      ' de este modelo (' +
+                      models[model].name.toLowerCase() +
+                      ') y la práctica volverá a la estatura. El registro del otro modelo se conservará.'
+                    : 'No hay medidas guardadas de este modelo. La práctica volverá a empezar por la estatura.'}
                 </p>
                 <div className="choices">
-                  <button onClick={() => set_open(null)}>Cancelar</button>
+                  <button className="secondary" onClick={() => set_open(null)}>
+                    Cancelar
+                  </button>
                   <button
-                    className="primary"
+                    className="primary danger"
                     onClick={() => {
                       set_history({ ...history, [model]: [] })
                       set_version(version + 1)
                       set_index(0)
                       set_open(null)
+                      set_notice({ text: 'Sesión reiniciada · ' + models[model].name, key: Date.now(), kind: 'info' })
                     }}
                   >
-                    Reiniciar sesión
+                    <icons.ArrowCounterClockwiseIcon />
+                    Reiniciar
                   </button>
                 </div>
               </>
@@ -397,10 +417,20 @@ function app() {
                   </div>
                 )}
                 <p>Datos simulados para práctica educativa. Los índices son solo aritmética, sin interpretación clínica.</p>
-                <button className="primary" disabled={!saved.length} onClick={() => download(model, saved)}>
+                <button
+                  className="primary"
+                  disabled={!saved.length}
+                  aria-describedby={saved.length ? undefined : 'download_hint'}
+                  onClick={() => download(model, saved)}
+                >
                   <icons.DownloadSimpleIcon />
                   Descargar CSV
                 </button>
+                {!saved.length && (
+                  <small className="hint" id="download_hint">
+                    Registra al menos una medida para descargar el archivo.
+                  </small>
+                )}
                 {open === 'finish' && (
                   <button className="another" onClick={() => select(model === 'woman' ? 'man' : 'woman')}>
                     Cambiar de modelo

@@ -79,7 +79,7 @@ main::before, .expanded::before {
 h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
 .sequence {max-width: 222px}
 .sequence h2 {display: flex; align-items: center; gap: 12px; font-size: 16px; margin-bottom: 19px}
-.sequence h2 span {font-size: 13px; color: #687b96; font-weight: 560; letter-spacing: 0}
+.sequence h2 span {font-size: 13px; color: #576a84; font-weight: 560; letter-spacing: 0}
 .sequence > button {
   display:flex; position: relative; width:100%; justify-content:start; gap: 15px;
   font-size: 15px; color: #596b83; font-weight: 580; min-height: clamp(53px,7vh,75px);
@@ -88,7 +88,7 @@ h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
   position: absolute; content:''; width: 1px; height: calc(100% - 35px);
   top: calc(50% + 17.5px); left: 14px; background:#d2ddea;
 }
-.sequence > button span {display:grid;place-items:center; width:29px;height:29px;color:#63758f;border:1px solid #c6d4e6;border-radius:50%;font-weight:650;font-size:13px;transition:background .2s}
+.sequence > button span {display:grid;place-items:center; width:29px;height:29px;color:#566983;border:1px solid #c6d4e6;border-radius:50%;font-weight:650;font-size:13px;transition:background .2s}
 .sequence > button .done {background:#dceded; color:var(--green); border:0; animation:stamp .5s cubic-bezier(.3,1.6,.5,1)}
 @keyframes stamp {from {transform:scale(.4); background:var(--green); color:white}}
 .sequence > button[aria-current] {color:var(--blue);font-weight:780}
@@ -96,6 +96,7 @@ h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
 .reset {margin-top:26px; border-top:1px solid var(--line);padding-top:17px}
 .reset button {font-size:13px;color:#5a6e88;min-height:35px;padding: 0 4px}
 .mobile_menu {display:none}
+.mobile_menu span {font-weight: 560; color: #5b6d86}
 .guide {grid-column:3; animation: enter .3s ease-out; position:relative}
 @keyframes enter {from {opacity: .4; transform: translateY(5px)}}
 .step_row, .measurement, .modal_heading {justify-content: space-between}
@@ -121,7 +122,11 @@ h1 {font-size: clamp(33px, 2.8vw, 44px); margin: 9px 0 0; letter-spacing: -1.55p
 .primary {background: var(--blue); color: white; font-size: 15px; font-weight: 700; width: 100%; height: 50px; gap: 12px; box-shadow: 0 3px 6px #285ec01a; position: relative; overflow: hidden}
 .primary svg {font-size: 19px}
 .primary span {position: absolute; background: #ffffff38; inset: 0 auto 0 0}
-.primary:disabled {background: #526e9f}
+.primary[aria-busy=true] {background: #526e9f}
+.primary:disabled:not([aria-busy=true]) {background: #e4eaf2; color: #6b7a8e; box-shadow: none; cursor: not-allowed}
+.secondary {height: 50px; border: 1px solid #ccd7e5; background: white; color: #23334d; font-size: 15px; font-weight: 700; box-shadow: 0 1px 3px #192c470d}
+.danger {background: #b4322a; box-shadow: 0 3px 6px #b4322a1f}
+.hint {display: block; margin-top: 9px; text-align: center; color: var(--muted); font-size: 13px; font-weight: 550}
 .valid {color: var(--green)}
 .tension {display: block; font-size: 14px; font-weight: 600; color: var(--muted)}
 .tension b {float: right; color: #263d5c}
@@ -129,7 +134,7 @@ h1 {font-size: clamp(33px, 2.8vw, 44px); margin: 9px 0 0; letter-spacing: -1.55p
 dialog {color: inherit; width: min(92vw, 475px); max-height: 92dvh; border: none; border-radius: 22px; padding: 0; box-shadow: 0 14px 70px #0a203136; overscroll-behavior: contain}
 dialog::backdrop {background: #17253d57; backdrop-filter: blur(5px)}
 .modal {padding: 26px; font-size: 15px; line-height: 1.6}
-.modal_heading {margin-bottom: 18px}
+.modal_heading {position: sticky; top: 0; z-index: 2; margin: -26px -26px 14px; padding: 22px 26px 8px; background: linear-gradient(white 82%, #ffffff00)}
 .modal_heading h2 {font-size: 22px; letter-spacing: -.6px}
 .modal .diagram {border-radius: 12px}
 .modal h3 {font-size: 16px; margin: 16px 0 8px}
@@ -144,9 +149,9 @@ table {width: 100%; border-collapse: collapse; margin: 16px 0}
 th, td {padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 600}
 td {text-align: right; color: var(--muted)}
 .another {width: 100%; margin-top: 15px; color: var(--blue)}
-.menu .sequence {max-width: none; margin-top: 19px}
-.menu .options button {flex:1}
-.menu .sequence > button {min-height:47px}
+.modal_menu .sequence {max-width: none; margin-top: 19px}
+.modal_menu .options button {flex:1}
+.modal_menu .sequence > button {min-height:47px}
 .indices h3 {margin-top: 4px}
 .indices dl {margin: 0 0 16px}
 .indices dl div {display: flex; justify-content: space-between; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line)}
@@ -156,9 +161,12 @@ td {text-align: right; color: var(--muted)}
 .toast_area {position: fixed; top: calc(var(--header) + 14px); left: 50%; translate: -50% 0; z-index: 6; pointer-events: none}
 .toast {display: flex; align-items: center; gap: 8px; padding: 9px 15px 9px 12px; border-radius: 12px; background: #16795cf2; color: white; font-size: 14px; font-weight: 650; box-shadow: 0 6px 22px #0f3d2e33; animation: toast 2.6s ease both; white-space: nowrap}
 .toast svg {font-size: 19px}
+.toast.info {background: #23334df2; box-shadow: 0 6px 22px #17253d33}
 @keyframes toast {0% {opacity: 0; transform: translateY(-8px)} 10%, 82% {opacity: 1; transform: none} 100% {opacity: 0; transform: translateY(-4px)}}
 @media(hover:hover){
   .primary:hover:not(:disabled){background:#184ea8}
+  .danger:hover:not(:disabled){background:#912620}
+  .secondary:hover{background:#eef3fa;border-color:#aebfd6}
   .icon_button:hover,.summary:hover,.adjust button:hover,.toolbar button:hover:not(:disabled){background:#e7effa;color:var(--blue)}
   .sequence button:hover, .details:hover, .another:hover {color:#164aa5}
   .sequence > button:hover span {border-color:var(--blue)}
@@ -181,7 +189,7 @@ td {text-align: right; color: var(--muted)}
 @media(max-width:900px) {
   :root {--left:0px;--right:248px}
   aside {display:none}
-  .mobile_menu {display:flex;position:absolute; top:14px; left:14px; padding:7px 11px; font-size:13px; z-index:1; background:white; border:1px solid var(--line)}
+  .mobile_menu.on_stage {display:flex;position:absolute; top:14px; left:14px; padding:7px 11px; font-size:13px; z-index:1; background:white; border:1px solid var(--line); gap:6px}
 }
 @media(max-width:710px) {
   :root {--header:58px;--right:0px;--space:16px}
@@ -192,7 +200,9 @@ td {text-align: right; color: var(--muted)}
   .actions > span,.summary span {display:none}
   .brand {font-size:20px}
   .brand img {width:29px;margin-right:7px}
-  .mobile_menu {top:-46px; left:50%; translate:-50% 0; gap:6px; padding:6px 9px}
+  .mobile_menu.on_stage {display:none}
+  .mobile_menu.in_header {display:flex; margin-inline:auto; gap:5px; padding:6px 9px; font-size:13px; background:white; border:1px solid var(--line); white-space:nowrap}
+  .actions {margin-left:0}
   main {display:flex;flex-direction:column;padding:0;min-height:calc(100svh - var(--header))}
   .guide {width:100%;background:white;border-top:1px solid #dae5f2;padding:17px 20px max(18px,env(safe-area-inset-bottom));flex:1 0 auto}
   h1 {font-size:26px;margin:7px 0 14px;letter-spacing:-.7px}
@@ -211,8 +221,11 @@ td {text-align: right; color: var(--muted)}
   .adjust {margin:0}
   .primary {height:46px}
   .modal {padding:20px}
+  .modal_heading {margin:-20px -20px 12px; padding:16px 20px 6px}
 }
 @media(max-width:385px) {
+  .mobile_menu.in_header {padding:6px 7px; gap:4px}
+  .mobile_menu.in_header svg:first-child {display:none}
   .brand {font-size:18px}
   .brand img {width:25px;margin-right:4px}
   .icon_button,.summary {width:32px;padding:0}
@@ -255,6 +268,7 @@ body:has(.expanded) {overflow:hidden}
   .expanded + .guide {position:fixed;right:24px;bottom:28px;z-index:4;background:#ffffffed;padding:16px;width:min(245px,26vw);border-radius:16px;box-shadow:0 6px 26px #34558712}
   .expanded + .guide :is(.illustration,.step_row) {display:none}
   .expanded + .guide h1 {font-size:21px;min-height:0;max-width:none;margin:0}
+  .expanded + .guide .substeps {font-size:10px;gap:4px;letter-spacing:-.1px}
   .expanded + .guide .instruction {font-size:13px;line-height:1.45;margin:10px 0}
   .expanded + .guide .measurement {padding:10px 0}
   .expanded + .guide .digits {font-size:24px}

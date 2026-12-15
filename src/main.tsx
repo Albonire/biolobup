@@ -295,6 +295,11 @@ function app() {
                   </li>
                   <li>Abre «Ver técnica» para consultar la postura y las referencias anatómicas.</li>
                   <li>
+                    La barra de subpasos del panel indica en qué punto del protocolo estás. Cuando el
+                    instrumento está en su sitio, una lupa en la esquina de la escena muestra la lectura de
+                    cerca.
+                  </li>
+                  <li>
                     Arrastra el instrumento o su control azul. También puedes usar − y + o enfocar el
                     instrumento y usar las flechas verticales. Pulsa Mayús para afinar el movimiento.
                   </li>

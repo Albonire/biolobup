@@ -89,7 +89,8 @@ h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
   top: calc(50% + 17.5px); left: 14px; background:#d2ddea;
 }
 .sequence > button span {display:grid;place-items:center; width:29px;height:29px;color:#63758f;border:1px solid #c6d4e6;border-radius:50%;font-weight:650;font-size:13px;transition:background .2s}
-.sequence > button .done {background:#dceded; color:var(--green); border:0}
+.sequence > button .done {background:#dceded; color:var(--green); border:0; animation:stamp .5s cubic-bezier(.3,1.6,.5,1)}
+@keyframes stamp {from {transform:scale(.4); background:var(--green); color:white}}
 .sequence > button[aria-current] {color:var(--blue);font-weight:780}
 .sequence > button[aria-current] span {background:var(--blue);border:0;color:white;box-shadow:0 0 0 5px #e6effe}
 .reset {margin-top:26px; border-top:1px solid var(--line);padding-top:17px}

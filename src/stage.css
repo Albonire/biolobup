@@ -182,3 +182,6 @@
 .loupe.display .balance rect.centre {fill:#90e3c9;opacity:.75}
 .loupe.display .balance rect.dot {fill:#f2fcff;transition:x .15s}
 .loupe.display .balance rect.dot.on {fill:#a2f6dc}
+.drag_hint.breathing svg {animation:breathe 2.6s ease-in-out infinite}
+.drag_hint.breathing.out svg {animation-duration:3s;animation-direction:reverse}
+@keyframes breathe {0%,100% {transform:scale(.82);opacity:.6} 50% {transform:scale(1.18);opacity:1}}

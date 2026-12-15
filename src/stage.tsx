@@ -615,6 +615,16 @@ export function stage(props: stage_props) {
           <icons.ArrowsClockwiseIcon /> Cinta paralela al suelo en todo el contorno
         </div>
       )}
+      {guides && is_height && phase === 1 && (
+        <div className="drag_hint breathing">
+          <icons.WindIcon /> Inspiración profunda: el tope sube con la coronilla
+        </div>
+      )}
+      {guides && waist && phase === 3 && (
+        <div className="drag_hint breathing out">
+          <icons.WindIcon /> Espiración normal: lee al final
+        </div>
+      )}
       {guides && waist && phase === 1 && (
         <div className="drag_hint">
           <icons.HandPointingIcon /> Última costilla, cresta ilíaca y punto medio

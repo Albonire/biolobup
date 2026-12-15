@@ -128,7 +128,7 @@ function app() {
   const navigation = (
     <nav className="sequence" aria-label="Mediciones">
       <h2>
-        Mediciones <span>{saved.length} / 6</span>
+        Mediciones <span>{saved.length} / {steps.length}</span>
       </h2>
       {steps.map((step, i) => (
         <button
@@ -188,12 +188,13 @@ function app() {
         <aside>{navigation}</aside>
         <button className="mobile_menu" onClick={() => set_open('menu')}>
           <icons.ListBulletsIcon />
-          {index + 1} / 6<icons.CaretDownIcon />
+          {index + 1} / {steps.length}
+          <icons.CaretDownIcon />
         </button>
         <guide.simulation
           key={model + index + '-' + version}
           {...{ index, model, save, sound, view, set_view }}
-          complete={saved.length === 5 && !saved.includes(index)}
+          complete={saved.length === steps.length - 1 && !saved.includes(index)}
           show_detail={() => set_open('detail')}
         />
       </main>
@@ -319,7 +320,7 @@ function app() {
               <>
                 <div className="patient">
                   <icons.UserCircleIcon size={25} />
-                  {models[model].name} · {saved.length} de 6 medidas
+                  {models[model].name} · {saved.length} de {steps.length} medidas
                 </div>
                 <table>
                   <tbody>

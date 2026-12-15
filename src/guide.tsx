@@ -8,6 +8,11 @@ import {
   format,
   check_position,
   tension_label,
+  center_balance,
+  caliper_start,
+  caliper_aligned,
+  caliper_approach,
+  type dock,
   type model_id,
 } from './protocol'
 import { circumference, fetch_body, section, type mesh_data } from './mesh'
@@ -63,6 +68,7 @@ export function simulation({
   const [data, set_data] = use_state<mesh_data>()
   const [pitch, set_pitch] = use_state(index === 0 ? 9 : 0)
   const [posture, set_posture] = use_state(false)
+  const [dock, set_dock] = use_state<dock>(caliper_start)
   const align = (next: number) => {
     set_error('')
     set_pitch(next)
@@ -76,7 +82,9 @@ export function simulation({
   const issue =
     weight && phase === 1 && balance !== 0
       ? 'Arrastra el torso hasta centrar el indicador de la báscula.'
-      : check_position(model, index, position, tension)
+      : fold && phase === 1 && !caliper_aligned(dock)
+        ? 'Las mordazas aún no están sobre la marca. Acerca el plicómetro hasta centrarlas.'
+        : check_position(model, index, position, tension)
   const ready = !posture && pitch === 0 && !issue && (weight || fold || waist ? phase === 3 : true)
   use_effect(() => {
     if (tape)
@@ -140,7 +148,9 @@ export function simulation({
     if (phase === 0 && position === target)
       instruction = 'Toca la marca azul para levantar un pliegue vertical de piel.'
     if (phase === 1)
-      instruction = 'Arrastra el plicómetro hacia el pliegue. Centra las mordazas sobre la marca y suelta.'
+      instruction = caliper_aligned(dock)
+        ? 'Las mordazas están centradas sobre la marca. Suelta la presión para medir.'
+        : 'Arrastra el plicómetro hacia el pliegue o usa «Acercar». Centra las mordazas sobre la marca.'
     if (timing) instruction = 'Sostén el pliegue y espera 3 segundos para leer el espesor en milímetros.'
   }
   if (tape && position === target)
@@ -176,7 +186,14 @@ export function simulation({
   }, [timing, weight])
   const shift = (next: number) => {
     set_error('')
+    if (next === 0 && balance !== 0) sound(true)
     set_balance(next)
+  }
+  const place_caliper = (next: dock) => {
+    if (phase !== 1) return
+    set_error('')
+    if (caliper_aligned(next) && !caliper_aligned(dock)) sound(true)
+    set_dock(next)
   }
   function restart_breath() {
     if (waist) {
@@ -251,6 +268,8 @@ export function simulation({
           move,
           action,
           progress,
+          dock,
+          place_caliper,
           tighten,
           balance,
           shift,
@@ -291,7 +310,7 @@ export function simulation({
               min="-45"
               max="45"
               value={balance}
-              onChange={(e) => shift(e.target.valueAsNumber)}
+              onChange={(e) => shift(center_balance(e.target.valueAsNumber))}
             />
           </label>
         )}
@@ -311,11 +330,24 @@ export function simulation({
           <div>
             <span>{posture ? 'Inclinación' : 'Lectura'}</span>
             <div className="digits">
-              {posture ? pitch + '°' : reading === null ? '—' : format(reading)}{' '}
+              {posture ? pitch + '°' : reading === null ? '--,-' : format(reading)}{' '}
               {!posture && <small>{step.unit}</small>}
             </div>
           </div>
           {ready && <icons.CheckCircleIcon size={28} weight="fill" />}
+          {fold && phase === 1 && (
+            <div className="adjust">
+              <button
+                className="approach"
+                aria-label="Acercar el plicómetro a la marca"
+                disabled={caliper_aligned(dock)}
+                onClick={() => place_caliper(caliper_approach(dock))}
+              >
+                <icons.ArrowsInSimpleIcon />
+                Acercar
+              </button>
+            </div>
+          )}
           {!ready && !weight && !phase && (
             <div className="adjust">
               <button

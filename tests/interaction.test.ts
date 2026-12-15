@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { balance_after_drag, caliper_after_drag } from '../src/protocol.ts'
+import {
+  balance_after_drag,
+  caliper_after_drag,
+  caliper_aligned,
+  caliper_approach,
+  caliper_nudge,
+  caliper_start,
+  center_balance,
+} from '../src/protocol.ts'
 
 test('el equilibrio se centra desde ambos lados y limita la inclinación', () => {
   assert.equal(balance_after_drag(-32, 17), 0)
@@ -10,6 +18,13 @@ test('el equilibrio se centra desde ambos lados y limita la inclinación', () =>
   assert.equal(balance_after_drag(0, -70), -45)
 })
 
+test('el deslizador de equilibrio usa la misma tolerancia que el arrastre', () => {
+  for (const value of [-8, -2, 0, 3, 8]) assert.equal(center_balance(value), 0)
+  assert.equal(center_balance(-9), -9)
+  assert.equal(center_balance(9), 9)
+  assert.equal(center_balance(60), 45)
+})
+
 test('el plicómetro requiere coincidencia en altura y posición lateral', () => {
   const aligned = { offset: 0, drop: 0 }
   assert.deepEqual(caliper_after_drag(10, -8, -10, 8, Math.PI), aligned)
@@ -17,4 +32,29 @@ test('el plicómetro requiere coincidencia en altura y posición lateral', () =>
   assert.notDeepEqual(caliper_after_drag(10, -8, -10, 0, Math.PI), aligned)
   assert.deepEqual(caliper_after_drag(10, -8, -6, 8, Math.PI * 0.8), aligned)
   assert.deepEqual(caliper_after_drag(10, -8, -100, 100, Math.PI), { offset: -7, drop: 16 })
+})
+
+test('el plicómetro empieza fuera de la marca', () => {
+  assert.equal(caliper_aligned(caliper_start), false)
+})
+
+test('«Acercar» alinea el plicómetro en pocos pasos sin pasarse', () => {
+  let dock = caliper_start
+  let presses = 0
+  let gap = Math.hypot(dock.offset, dock.drop)
+  while (!caliper_aligned(dock)) {
+    dock = caliper_approach(dock)
+    const next = Math.hypot(dock.offset, dock.drop)
+    assert.ok(next < gap, 'cada paso acerca el plicómetro')
+    gap = next
+    presses++
+    assert.ok(presses < 6)
+  }
+  assert.ok(presses >= 2, 'no se alinea con un solo toque')
+})
+
+test('las flechas mueven el plicómetro en los ejes de la vista', () => {
+  assert.deepEqual(caliper_nudge({ offset: 6, drop: 0 }, -2, 0), { offset: 4, drop: 0 })
+  assert.deepEqual(caliper_nudge({ offset: 0, drop: -6 }, 0, 2), { offset: 0, drop: -4 })
+  assert.deepEqual(caliper_nudge({ offset: 2, drop: -1 }, -2, 1), { offset: 0, drop: 0 })
 })

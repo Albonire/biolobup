@@ -39,7 +39,12 @@ export function section(data: mesh_data, height: number, arm: boolean) {
   }
   const key = (arm ? 'arm/' : 'torso/') + height
   const known = recent.get(key)
-  if (known) return known
+  if (known) {
+    // Refresh the entry so the target level survives long drags.
+    recent.delete(key)
+    recent.set(key, known)
+    return known
+  }
   const points = slice_mesh(data, height, arm)
   if (recent.size >= 16) recent.delete(recent.keys().next().value!)
   recent.set(key, points)

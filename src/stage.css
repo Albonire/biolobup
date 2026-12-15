@@ -76,8 +76,8 @@
   .stage:not(.expanded) {left:0}
 }
 @media(max-width: 710px) {
-  .stage:not(.expanded) {position: relative; inset: auto; width: 100%; height: clamp(370px, calc(100svh - 348px), 720px)}
-  main:has(.tension) .stage:not(.expanded) {height: clamp(340px, calc(100svh - 418px), 650px)}
+  /* The scene takes whatever height the step panel leaves free, so the action button stays on screen. */
+  .stage:not(.expanded) {position: relative; inset: auto; width: 100%; flex: 100 0 260px; max-height: 720px}
   .rig {--base: 73px; --cm: min(calc((100cqh - var(--base) - 29px) / 200), calc(100cqw / 122))}
   .toolbar {bottom: 10px; padding: 3px 5px}
   .toolbar button {width: 31px; height: 33px; font-size: 19px}

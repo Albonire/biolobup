@@ -4,7 +4,7 @@ Simulador web de antropometría para practicar con dos modelos adultos ficticios
 
 ## Ejecución local
 
-Usa Node.js 22.24 o posterior, npm y un navegador con WebGL 2. En la carpeta del proyecto ejecuta `npm ci` para instalar las dependencias y `npm run dev` para iniciar el servidor de desarrollo. La terminal muestra la dirección local.
+Usa Node.js 22.12 o posterior, npm y un navegador con WebGL 2. En la carpeta del proyecto ejecuta `npm ci` para instalar las dependencias y `npm run dev` para iniciar el servidor de desarrollo. La terminal muestra la dirección local.
 
 - `npm test` comprueba la escala de ambas mallas, las secciones del cuerpo y la validación de los instrumentos.
 - `npm run build` comprueba los tipos y genera el sitio estático en `dist/`.

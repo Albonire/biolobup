@@ -116,7 +116,7 @@ export function scale_mesh() {
   const text = label(group, zero.material, 20, 6.35, [34, 13, -3.92])
   let previous = ''
   function update(reading: number | null, phase: number, balance: number) {
-    const value = reading === null ? '—' : format(reading)
+    const value = reading === null ? '--,-' : format(reading)
     if (previous === value + phase + ':' + balance) return
     previous = value + phase + ':' + balance
     key.visible = text.visible = phase === 0
@@ -166,16 +166,24 @@ export function tape_mesh(index: number) {
   group.add(grip)
   const latch = box(grip, blue, [4.5, 3.5, 1.4], [0, 0, 0.55], 0.45)
   for (let i = -1; i <= 1; i++) box(grip, paper, [0.22, 1.8, 0.18], [i * 0.74, 0, 1.26])
-  const vertices = new three.BufferAttribute(new Float32Array(512 * 6), 3)
-  const uv = new three.BufferAttribute(new Float32Array(512 * 4), 2)
+  // Room for a closed ribbon of `capacity` segments: one extra vertex pair closes the loop.
+  const capacity = 511
+  const vertices = new three.BufferAttribute(new Float32Array((capacity + 1) * 6), 3)
+  const uv = new three.BufferAttribute(new Float32Array((capacity + 1) * 4), 2)
   const triangles = []
-  for (let i = 0; i < 1022; i += 2) triangles.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
+  for (let i = 0; i < capacity * 2; i += 2) triangles.push(i, i + 1, i + 2, i + 2, i + 1, i + 3)
   geometry.setAttribute('position', vertices)
   geometry.setAttribute('uv', uv)
   geometry.setIndex(triangles)
   const arm = index === 5
   function fit(data: mesh_data, height: number, tension: number, breath: number, reading: number | null) {
-    const points = section(data, height, arm)
+    const hull = section(data, height, arm)
+    const every = Math.ceil(hull.length / capacity)
+    const points = every > 1 ? hull.filter((_, i) => i % every === 0) : hull
+    if (points.length < 3) {
+      geometry.setDrawRange(0, 0)
+      return
+    }
     const cx = arm ? points.reduce((sum, p) => sum + p[0], 0) / points.length : 0
     const cz = points.reduce((sum, p) => sum + p[1], 0) / points.length
     const looseness =

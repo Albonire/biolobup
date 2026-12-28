@@ -283,7 +283,8 @@ export const fragment_shader = `
       value-=temple;
       value-=.155*(1.-smoothstep(.0,3.,abs(dy+11.)))*smoothstep(3.,9.,z);
       // Lips: darker vermilion with a soft highlight on the lower lip.
-      float mouth_y=dy+(male?7.1:6.6);
+      // Her mouth turns up a little at the corners.
+      float mouth_y=dy+(male?7.1:6.6-.13*smoothstep(1.,2.3,x));
       float mouth=length(vec2(x*.45,mouth_y*1.28));
       float lips=(1.-smoothstep(.55,1.05,length(vec2(x/(male?2.15:2.2),mouth_y/(male?.62:.78)))))*smoothstep(11.,13.,z);
       value-=(male?.07:.12)*lips;
@@ -311,7 +312,9 @@ export const fragment_shader = `
         float cloth=.5+.2*wrap+.07*facing-.078*stripe;
         cloth*=mix(.7,1.,ao);
         float belt=abs((h-.556)*stature+.58*cos(x*.13));
-        float seam=h<.59?min(belt,abs(x-abs(z)*.09-14.)):abs((h-(male?.675:.699))*stature+.49*cos(x*.38));
+        // The side seams follow her thigh as it narrows, down to the hem.
+        float side=male?14.:14.-2.8*smoothstep(.52,.39,h);
+        float seam=h<.59?min(belt,abs(x-abs(z)*.09-side)):abs((h-(male?.675:.699))*stature+.49*cos(x*.38));
         cloth-=.15*(1.-smoothstep(.02,.18,seam));
         cloth+=.085*(1.-smoothstep(.03,.19,abs(seam-.29)));
         // Topstitching: short dashes beside each seam.
@@ -349,7 +352,7 @@ export const fragment_shader = `
     }else if(info.x<2.5){
       // Lashes: a heavy upper line, a light broken lower one. Lighter on him.
       float lower=1.-smoothstep(-.35,.05,dy);
-      value=mix(male?.33:.23, male?.62:.5, lower);
+      value=mix(male?.33:.23, .62, lower);
     }else if(info.x>4.5){
       // Short combed hair: fibres follow the sculpted locks.
       float lock=info.y;

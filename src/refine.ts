@@ -53,7 +53,14 @@ function smooth_normals(positions: ArrayLike<number>, indices: ArrayLike<number>
   return normals
 }
 
-export function refine(data: mesh_data, fold: number, rounds = 3): mesh_data {
+// `limit` gives the longest edge allowed at a point: the sculpting script passes its own.
+type limit = (x: number, y: number, z: number, arm: number) => number
+export function refine(
+  data: mesh_data,
+  fold: number,
+  rounds = 3,
+  limit: limit = (x, y, z, arm) => longest(x, y, z, arm, fold),
+): mesh_data {
   const count = data.positions.length / 3
   const positions = Array.from(data.positions)
   const details = Array.from(data.details)
@@ -76,7 +83,7 @@ export function refine(data: mesh_data, fold: number, rounds = 3): mesh_data {
     const [a, b] = [i * 3, j * 3]
     const ex = positions[b] - positions[a], ey = positions[b + 1] - positions[a + 1], ez = positions[b + 2] - positions[a + 2]
     const mx = positions[a] + ex / 2, my = positions[a + 1] + ey / 2, mz = positions[a + 2] + ez / 2
-    if (Math.hypot(ex, ey, ez) <= longest(mx, my, mz, (details[i * 4 + 3] + details[j * 4 + 3]) / 2, fold)) return -1
+    if (Math.hypot(ex, ey, ez) <= limit(mx, my, mz, (details[i * 4 + 3] + details[j * 4 + 3]) / 2)) return -1
     const key = Math.min(i, j) * 4194304 + Math.max(i, j)
     const known = middle.get(key)
     if (known !== undefined) return known

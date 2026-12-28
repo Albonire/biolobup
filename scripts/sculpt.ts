@@ -4,7 +4,9 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import * as three from 'three'
 import { MeshBVH } from 'three-mesh-bvh'
-import { parse_body, mesh_magic, position_scale, detail_scale } from '../src/mesh.ts'
+import { parse_body, section, circumference, mesh_magic, position_scale, detail_scale } from '../src/mesh.ts'
+import { geometry as landmark, models, type model_id } from '../src/protocol.ts'
+import { refine } from '../src/refine.ts'
 
 type vec = [number, number, number]
 type body = {
@@ -16,10 +18,12 @@ type body = {
   tint: number[]
   tri: number[]
 }
-type filter = (b: body, i: number) => boolean
+// Whether an edit reaches a vertex, or how much of it does (0 to 1).
+type filter = (b: body, i: number) => boolean | number
 
 const skin = 0
 const hair = 3
+const bun = 4
 const short_hair = 5
 
 const root = new URL('../', import.meta.url)
@@ -82,9 +86,10 @@ const torso: filter = (b, i) => b.w[i] < 0.3 && b.mat[i] === skin
 // Displaces vertices by a fixed vector.
 function move(b: body, center: vec, radii: vec, delta: vec, only = any) {
   for (let i = 0; i < count(b); i++) {
-    if (!only(b, i)) continue
+    const share = Number(only(b, i))
+    if (!share) continue
     const p = get(b, i)
-    const k = weight(p, center, radii)
+    const k = weight(p, center, radii) * share
     if (k > 0) set(b, i, [p[0] + delta[0] * k, p[1] + delta[1] * k, p[2] + delta[2] * k])
   }
 }
@@ -93,9 +98,10 @@ function move(b: body, center: vec, radii: vec, delta: vec, only = any) {
 function swell(b: body, center: vec, radii: vec, amount: number, only = any) {
   const n = normals(b)
   for (let i = 0; i < count(b); i++) {
-    if (!only(b, i)) continue
+    const share = Number(only(b, i))
+    if (!share) continue
     const p = get(b, i)
-    const k = weight(p, center, radii) * amount
+    const k = weight(p, center, radii) * amount * share
     if (k) set(b, i, [p[0] + n[i * 3] * k, p[1] + n[i * 3 + 1] * k, p[2] + n[i * 3 + 2] * k])
   }
 }
@@ -204,7 +210,8 @@ function stitch(b: body) {
 function tube(b: body, path: vec[], radius: number, amount: number, only = any) {
   const n = normals(b)
   for (let i = 0; i < count(b); i++) {
-    if (!only(b, i)) continue
+    const share = Number(only(b, i))
+    if (!share) continue
     const p = get(b, i)
     let best = Infinity
     for (let k = 0; k + 1 < path.length; k++) {
@@ -215,7 +222,7 @@ function tube(b: body, path: vec[], radius: number, amount: number, only = any) 
       best = Math.min(best, Math.hypot(ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t))
     }
     if (best >= radius) continue
-    const k = (1 - (best / radius) ** 2) ** 3 * amount
+    const k = (1 - (best / radius) ** 2) ** 3 * amount * share
     set(b, i, [p[0] + n[i * 3] * k, p[1] + n[i * 3 + 1] * k, p[2] + n[i * 3 + 2] * k])
   }
 }
@@ -223,6 +230,227 @@ function tube(b: body, path: vec[], radius: number, amount: number, only = any) 
 function both(edit: (sign: number) => void) {
   edit(1)
   edit(-1)
+}
+
+// The source trunk has edges of two or three centimetres, too coarse to carry a muscle or a breast:
+// anything finer than its triangles came out as lumps. This splits the long edges first, so every
+// volume below is modelled on several vertices.
+function densify(b: body, limit: (x: number, y: number, z: number, arm: number) => number) {
+  const n = count(b)
+  const details = new Float32Array(n * 4)
+  const shade = new Float32Array(n * 3)
+  for (let i = 0; i < n; i++) details.set([b.mat[i], b.u[i], b.v[i], b.w[i]], i * 4)
+  const fine = refine({ positions: Float32Array.from(b.pos), details, shade, indices: Uint32Array.from(b.tri) }, 0, 3, limit)
+  b.pos = [...fine.positions]
+  b.tri = [...fine.indices]
+  for (let i = n; i < b.pos.length / 3; i++) {
+    b.mat.push(skin)
+    b.u.push(fine.details[i * 4 + 1])
+    b.v.push(fine.details[i * 4 + 2])
+    b.w.push(fine.details[i * 4 + 3])
+    b.tint.push(0)
+  }
+}
+
+// Fairing: removes the bumps and dents narrower than `size` centimetres and keeps the broad shape. It
+// minimises the change of curvature against the distance to the original surface (an implicit
+// bi-Laplacian step with cotangent weights), so, unlike `relax`, it does not depend on how fine the
+// triangles are, hardly shrinks a limb and hardly slides the printed clothes. `strength` is 0 to 1.
+function fair(b: body, strength: (p: vec, i: number) => number, size: number) {
+  const share = new Float64Array(count(b))
+  for (let i = 0; i < count(b); i++) if (b.mat[i] === skin) share[i] = strength(get(b, i), i)
+  // The vertices round those to be moved, with a short index each.
+  const short = new Map<number, number>()
+  const own = (i: number) => {
+    let at = short.get(i)
+    if (at === undefined) short.set(i, (at = short.size))
+    return at
+  }
+  const from: number[] = []
+  const to: number[] = []
+  const pull: number[] = []
+  const area: number[] = []
+  for (let k = 0; k < b.tri.length; k += 3) {
+    const t = [b.tri[k], b.tri[k + 1], b.tri[k + 2]]
+    if (!t.some((i) => share[i])) continue
+    const p = t.map((i) => get(b, i))
+    for (let c = 0; c < 3; c++) {
+      const u = p[(c + 1) % 3].map((x, d) => x - p[c][d])
+      const v = p[(c + 2) % 3].map((x, d) => x - p[c][d])
+      const double = Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+      from.push(own(t[(c + 1) % 3]))
+      to.push(own(t[(c + 2) % 3]))
+      // Slivers would pull without limit.
+      pull.push(clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / Math.max(double, 1e-6), 0.02, 4) / 2)
+      const corner = own(t[c])
+      area[corner] = (area[corner] ?? 0) + double / 6
+    }
+  }
+  const ids = [...short.keys()]
+  const n = ids.length
+  const hold = ids.map((i, k) => (share[i] ? area[k] / share[i] : 0))
+  const stiffness = (size / (2 * Math.PI)) ** 4
+  const laplace = (x: Float64Array) => {
+    const out = new Float64Array(n)
+    for (let e = 0; e < from.length; e++) {
+      const d = pull[e] * (x[from[e]] - x[to[e]])
+      out[from[e]] += d
+      out[to[e]] -= d
+    }
+    return out
+  }
+  const bilaplace = (x: Float64Array) => laplace(laplace(x).map((value, k) => value / area[k]))
+  const dot = (a: Float64Array, c: Float64Array) => a.reduce((sum, x, k) => sum + x * c[k], 0)
+  // Conjugate gradients on the offset from the original position, axis by axis.
+  for (let axis = 0; axis < 3; axis++) {
+    const rest = bilaplace(Float64Array.from(ids, (i) => b.pos[i * 3 + axis])).map((x, k) => (hold[k] ? -stiffness * x : 0))
+    const offset = new Float64Array(n)
+    const step = Float64Array.from(rest)
+    let now = dot(rest, rest)
+    const goal = now * 1e-8
+    for (let round = 0; round < 400 && now > goal; round++) {
+      const bent = bilaplace(step)
+      const pushed = step.map((x, k) => (hold[k] ? hold[k] * x + stiffness * bent[k] : 0))
+      const alpha = now / dot(step, pushed)
+      for (let k = 0; k < n; k++) {
+        offset[k] += alpha * step[k]
+        rest[k] -= alpha * pushed[k]
+      }
+      const next = dot(rest, rest)
+      for (let k = 0; k < n; k++) step[k] = rest[k] + (next / now) * step[k]
+      now = next
+    }
+    for (let k = 0; k < n; k++) b.pos[ids[k] * 3 + axis] += offset[k]
+  }
+}
+
+// Smooth lookup in a sorted [x, y] table: a cubic through the rows that never overshoots them.
+function curve_at(rows: [number, number][], x: number) {
+  const last = rows.length - 1
+  if (x <= rows[0][0]) return rows[0][1]
+  if (x >= rows[last][0]) return rows[last][1]
+  let k = 0
+  while (x > rows[k + 1][0]) k++
+  const rise = (j: number) => (rows[j + 1][1] - rows[j][1]) / (rows[j + 1][0] - rows[j][0])
+  const slope = (j: number) => {
+    if (j === 0 || j === last) return 0
+    const [a, c] = [rise(j - 1), rise(j)]
+    return a * c <= 0 ? 0 : (2 * a * c) / (a + c)
+  }
+  const h = rows[k + 1][0] - rows[k][0]
+  const t = (x - rows[k][0]) / h
+  return (
+    rows[k][1] * (1 + 2 * t) * (1 - t) ** 2 +
+    slope(k) * h * t * (1 - t) ** 2 +
+    rows[k + 1][1] * t * t * (3 - 2 * t) +
+    slope(k + 1) * h * t * t * (t - 1)
+  )
+}
+
+// Moves the skin along its normals by an amount that depends on the height and on the way it faces:
+// outwards, forwards or backwards. It redraws the silhouette without leaving any local shape behind.
+type profile = [number, number][]
+const still: profile = [[0, 0], [1, 0]]
+function contour(b: body, { side = still, front = still, back = still }: { side?: profile; front?: profile; back?: profile }) {
+  const n = normals(b)
+  for (let i = 0; i < count(b); i++) {
+    if (b.mat[i] !== skin) continue
+    const own = 1 - smoothstep(0.08, 0.6, b.w[i])
+    if (!own) continue
+    const [x, y, z] = get(b, i)
+    const [nx, nz] = [n[i * 3], n[i * 3 + 2]]
+    const outwards = Math.max(0, nx * Math.sign(x)) ** 2
+    const k = own * (curve_at(side, y) * outwards + curve_at(nz > 0 ? front : back, y) * nz * nz)
+    if (k) set(b, i, [x + nx * k, y + n[i * 3 + 1] * k, z + nz * k])
+  }
+}
+
+// The same for the arms, all round.
+function arm_contour(b: body, rows: profile) {
+  const n = normals(b)
+  for (let i = 0; i < count(b); i++) {
+    if (b.mat[i] !== skin) continue
+    const [x, y, z] = get(b, i)
+    const k = smoothstep(0.1, 0.75, b.w[i]) * curve_at(rows, y)
+    if (k) set(b, i, [x + n[i * 3] * k, y + n[i * 3 + 1] * k, z + n[i * 3 + 2] * k])
+  }
+}
+
+// The chest wall as a smooth surface: a thin plate, in cylindrical coordinates round the rib cage,
+// through the vertices that `anchor` accepts. Where it rejects them (under the breasts, or round his
+// nipples) the plate spans the gap as the ribs would. `slack` lets it pass near the anchors, not through.
+const ribs = { z: 2, radius: 12.5 }
+const around = (x: number, z: number) => Math.atan2(x, z - ribs.z) * ribs.radius
+function chest_wall(b: body, anchor: (s: number, y: number) => boolean, slack: number) {
+  const spots = new Map<string, [number, number, number]>()
+  for (let i = 0; i < count(b); i++) {
+    const [x, y, z] = get(b, i)
+    if (!torso(b, i) || z < -1) continue
+    const s = around(x, z)
+    if (!anchor(s, y)) continue
+    const key = Math.round(s / 1.7) + '/' + Math.round(y / 1.7)
+    if (!spots.has(key)) spots.set(key, [s, y, Math.hypot(x, z - ribs.z)])
+  }
+  const at = [...spots.values()]
+  const n = at.length
+  const bend = (d2: number) => (d2 < 1e-9 ? 0 : 0.5 * d2 * Math.log(d2))
+  const size = n + 3
+  const rows = at.map(([s, y, r], i) => [
+    ...at.map(([s2, y2], j) => bend((s - s2) ** 2 + (y - y2) ** 2) + (i === j ? slack : 0)),
+    1, s, y, r,
+  ])
+  for (let k = 0; k < 3; k++) rows.push([...at.map(([s, y]) => [1, s, y][k]), 0, 0, 0, 0])
+  // Gaussian elimination with partial pivoting.
+  for (let c = 0; c < size; c++) {
+    let pivot = c
+    for (let r = c + 1; r < size; r++) if (Math.abs(rows[r][c]) > Math.abs(rows[pivot][c])) pivot = r
+    ;[rows[c], rows[pivot]] = [rows[pivot], rows[c]]
+    for (let r = c + 1; r < size; r++) {
+      const f = rows[r][c] / rows[c][c]
+      if (f) for (let j = c; j <= size; j++) rows[r][j] -= f * rows[c][j]
+    }
+  }
+  const x = new Float64Array(size)
+  for (let r = size - 1; r >= 0; r--) {
+    let sum = rows[r][size]
+    for (let j = r + 1; j < size; j++) sum -= rows[r][j] * x[j]
+    x[r] = sum / rows[r][r]
+  }
+  return (s: number, y: number) =>
+    at.reduce((sum, [s2, y2], j) => sum + x[j] * bend((s - s2) ** 2 + (y - y2) ** 2), x[n] + x[n + 1] * s + x[n + 2] * y)
+}
+
+// Brings the girths under the tape to the values in src/protocol.ts, by scaling a band of the trunk or
+// of the arms about its own axis. The reshaping above may then move them freely. `width` is how much of
+// the change goes to the width of the trunk; the rest goes to its depth, so a waist drawn in stays so.
+// The depth grows towards the hollow of the back, not at the belly.
+function fit_girths(b: body, model: model_id, width = 1) {
+  for (const [index, reach] of [[3, 11], [4, 12], [5, 9]] as const) {
+    const { target, arm } = landmark(model, index)
+    const wanted = models[model].values[index]
+    for (let round = 0; round < 12; round++) {
+      const details = new Float32Array(count(b) * 4)
+      for (let i = 0; i < count(b); i++) details.set([b.mat[i], b.u[i], b.v[i], b.w[i]], i * 4)
+      const mesh = { positions: Float32Array.from(b.pos), details, shade: new Float32Array(0), indices: Uint32Array.from(b.tri) }
+      const loop = section(mesh, target, arm)
+      const error = wanted / circumference(loop) - 1
+      if (Math.abs(error) < 1e-4) break
+      const middle = [0, 1].map((k) => {
+        const line = loop.map((p) => p[k])
+        return mix(Math.min(...line), Math.max(...line), k && width < 1 && !arm ? 0.8 : 0.5)
+      })
+      for (let i = 0; i < count(b); i++) {
+        if (b.mat[i] !== skin) continue
+        const [x, y, z] = get(b, i)
+        const own = arm ? smoothstep(0.3, 0.75, b.w[i]) : 1 - smoothstep(0.08, 0.6, b.w[i])
+        const k = own * error * Math.max(0, 1 - ((y - target) / reach) ** 2) ** 2
+        if (!k) continue
+        // Both arms are sculpted alike; the tape goes round the right one.
+        const axis = arm ? middle[0] * -Math.sign(x) : 0
+        set(b, i, [axis + (x - axis) * (1 + k * (arm ? 1 : width)), y, middle[1] + (z - middle[1]) * (1 + k)])
+      }
+    }
+  }
 }
 
 function drop_material(b: body, material: number) {
@@ -510,34 +738,40 @@ function beard(b: body) {
   }
 }
 
-// Pulls the ragged front edge of the original hair cap into a smooth line and tucks it into the scalp.
-function tidy_hairline(b: body) {
+// The vertices on the open edges of a hair piece, each with its neighbours along the edge.
+function open_edges(b: body, material: number) {
   const edges = new Map<string, number>()
   for (let k = 0; k < b.tri.length; k += 3) {
     for (let s = 0; s < 3; s++) {
       const a = b.tri[k + s]
       const c = b.tri[k + ((s + 1) % 3)]
-      if (b.mat[a] !== hair || b.mat[c] !== hair) continue
+      if (b.mat[a] !== material || b.mat[c] !== material) continue
       const key = a < c ? a + '/' + c : c + '/' + a
       edges.set(key, (edges.get(key) ?? 0) + 1)
     }
   }
-  const rim = new Set<number>()
   const links = new Map<number, number[]>()
   for (const [key, uses] of edges) {
     if (uses !== 1) continue
     const [a, c] = key.split('/').map(Number)
-    rim.add(a)
-    rim.add(c)
     links.set(a, [...(links.get(a) ?? []), c])
     links.set(c, [...(links.get(c) ?? []), a])
   }
-  const front = [...rim].filter((i) => b.pos[i * 3 + 2] > 0)
-  // Smooth the rim curve, then blend the smoothing into the vertices just behind it.
+  return links
+}
+
+// Smooths those edges as curves and returns their vertices. The cap is two halves that meet along the
+// parting: that seam is open too, but it is not an edge of the hair.
+function smooth_edges(b: body, material: number) {
+  const links = open_edges(b, material)
+  const spot = (i: number) => get(b, i).map((x) => x.toFixed(3)).join('/')
+  const spots = new Map<string, number>()
+  for (const i of links.keys()) spots.set(spot(i), (spots.get(spot(i)) ?? 0) + 1)
+  const rim = [...links.keys()].filter((i) => spots.get(spot(i)) === 1)
   for (let pass = 0; pass < 12; pass++) {
     const next = new Map<number, vec>()
-    for (const i of front) {
-      const near = links.get(i)!.filter((j) => rim.has(j))
+    for (const i of rim) {
+      const near = links.get(i)!
       if (near.length !== 2) continue
       const p = get(b, i)
       const avg = near.map((j) => get(b, j)).reduce((s, q) => s.map((x, d) => x + q[d] / 2) as vec, [0, 0, 0] as vec)
@@ -545,127 +779,139 @@ function tidy_hairline(b: body) {
     }
     for (const [i, p] of next) set(b, i, p)
   }
+  return rim
+}
+
+// The ragged edge of the original hair cap becomes a smooth line, tucked into the scalp at the front and
+// at the nape.
+function tidy_hairline(b: body) {
+  const front = smooth_edges(b, hair).filter((i) => b.pos[i * 3 + 2] > 0 || b.pos[i * 3 + 1] < 149)
   // Tuck the rim slightly towards the skull so it reads as hair growing out of the scalp.
-  const scalp = [...Array(count(b)).keys()].filter((i) => b.mat[i] === skin && b.pos[i * 3 + 1] > 140)
+  const scalp: number[] = []
+  for (let k = 0; k < b.tri.length; k += 3) {
+    const t = [b.tri[k], b.tri[k + 1], b.tri[k + 2]]
+    if (t.every((i) => b.mat[i] === skin && b.pos[i * 3 + 1] > 138)) scalp.push(...t)
+  }
+  const geometry = new three.BufferGeometry()
+  geometry.setAttribute('position', new three.Float32BufferAttribute(b.pos, 3))
+  geometry.setIndex(scalp)
+  const tree = new MeshBVH(geometry)
+  const near = { point: new three.Vector3(), distance: 0, faceIndex: 0 }
   for (const i of front) {
     const p = get(b, i)
-    let best = -1
-    let gap = Infinity
-    for (const j of scalp) {
-      const q = get(b, j)
-      const d = (p[0] - q[0]) ** 2 + (p[1] - q[1]) ** 2 + (p[2] - q[2]) ** 2
-      if (d < gap) {
-        gap = d
-        best = j
-      }
-    }
-    const q = get(b, best)
-    set(b, i, p.map((x, d) => mix(x, q[d], 0.7)) as vec)
+    tree.closestPointToPoint(new three.Vector3(...p), near)
+    set(b, i, p.map((x, d) => mix(x, near.point.getComponent(d), 0.7)) as vec)
   }
 }
 
-// His body, to go with the sculpted head: a lean, trained build with readable anatomy under bare skin.
-// Volumes stay modest so the girths in src/protocol.ts still describe a man of average build.
+// Straightens a level edge of the printed clothes: the distance to it, stored in `u`, follows the height
+// again after the trunk has been reshaped. `cloth` is 1 when the garment is above the edge, -1 below.
+function level_edge(b: body, height: number, cloth: number) {
+  for (let i = 0; i < count(b); i++) {
+    const over = b.pos[i * 3 + 1] - height
+    if (torso(b, i)) b.u[i] = mix(cloth * over, b.u[i], smoothstep(1.5, 3, Math.abs(over)))
+  }
+}
+
+// A small oval hollow in the belly.
+function navel(b: body, height: number) {
+  for (let i = 0; i < count(b); i++) {
+    const [x, y, z] = get(b, i)
+    if (!torso(b, i) || z < 5) continue
+    const d = Math.hypot(x / 0.75, (y - height) / 1.15)
+    if (d < 1.5) set(b, i, [x, y, z - 0.6 * Math.exp(-2.8 * d * d)])
+  }
+}
+
+// His body, to go with the sculpted head: a lean, trained build under bare skin. Every volume is broad
+// and fades out over several centimetres, so the surface stays continuous and nothing reads as a lump.
 function sculpt_man_body(b: body) {
   const bare: filter = (b, i) => b.mat[i] === skin
   const front: filter = (b, i) => torso(b, i) && b.pos[i * 3 + 2] > 0
-  // Pectorals: a plate over the upper chest with a crisp lower border that rises towards the armpit,
-  // a groove over the sternum and a soft fade under the collarbone.
-  const n = normals(b)
-  for (let i = 0; i < count(b); i++) {
-    if (!front(b, i)) continue
-    const [x, y, z] = get(b, i)
-    const ax = Math.abs(x)
-    if (ax > 17 || y < 118 || y > 147) continue
-    const border = table(
-      [
-        [1.5, 124.2],
-        [6, 124.4],
-        [10, 125.1],
-        [13, 127.4],
-        [15.5, 131.6],
-      ],
-      ax,
-    )
-    const shelf = smoothstep(border - 0.2, border + 1.3, y)
-    // Fades out towards the collarbone, the sternum, the armpit and round the side of the chest.
-    const fade =
-      (1 - smoothstep(137, 145.5, y)) *
-      smoothstep(0.8, 3.2, ax) *
-      (1 - smoothstep(13.5, 16.5, ax)) *
-      smoothstep(2, 7, z)
-    // A plate rather than a mound: even thickness, a little more at the outer lower edge.
-    const bulk = 0.78 + 0.14 * smoothstep(7, 12, ax)
-    let k = bulk * shelf * fade
-    // The skin under the border tucks in a little.
-    k -= 0.2 * (1 - smoothstep(0, 1.6, Math.abs(y - (border - 1)))) * fade
-    if (Math.abs(k) < 1e-4) continue
-    set(b, i, [x + n[i * 3] * k * 0.6, y + n[i * 3 + 1] * k * 0.6, z + Math.max(0.2, n[i * 3 + 2]) * k])
-  }
-  both((s) => {
-    // Collarbones, with the hollow above them.
-    const clavicle: vec[] = [
-      [2 * s, 145.3, 7.2],
-      [6 * s, 145.9, 7.0],
-      [10 * s, 146.9, 5.6],
-      [14 * s, 147.9, 3.2],
-      [16.8 * s, 148.2, 1.0],
-    ]
-    tube(b, clavicle, 1.15, 0.32, front)
-    tube(b, clavicle.map(([x, y, z]) => [x, y + 1.9, z - 0.9] as vec), 1.2, -0.3, front)
-    // Trapezius: the slope from the neck to the shoulder.
-    move(b, [9 * s, 148.6, -2.2], [6, 3.2, 5.5], [0.25 * s, 0.75, -0.15], bare)
-    // Deltoids: a rounder, broader shoulder cap, front and rear heads.
-    swell(b, [19.6 * s, 143.2, 0.2], [4.6, 6.4, 5.4], 0.75, bare)
-    swell(b, [17.6 * s, 142.2, 4.6], [3.4, 5.2, 3.2], 0.35, bare)
-    swell(b, [18.2 * s, 142.2, -4.6], [3.6, 5.2, 3.2], 0.32, bare)
-    // Biceps in front, triceps behind, and the forearm extensors below the elbow.
-    swell(b, [21.9 * s, 133.2, 3.6], [3.3, 6.8, 2.9], 0.5, bare)
-    swell(b, [22.4 * s, 135.2, -4.8], [3.4, 7.2, 2.8], 0.36, bare)
-    swell(b, [24.6 * s, 109.4, 2.4], [2.6, 5.8, 2.6], 0.32, bare)
-    // Sternocleidomastoid: from behind the ear to the top of the sternum.
-    tube(
-      b,
-      [
-        [6.2 * s, 160.4, 0.4],
-        [4.6 * s, 154.6, 3.6],
-        [2.6 * s, 149.4, 6.0],
-        [1.4 * s, 146.6, 6.9],
-      ],
-      1.15,
-      0.28,
-      bare,
-    )
-    // Shoulder blades and the long back muscles either side of the spine.
-    swell(b, [9.4 * s, 137.4, -9.4], [4.4, 6.4, 2.4], 0.22, torso)
-    tube(
-      b,
-      [
-        [3 * s, 140, -8.6],
-        [3.2 * s, 124, -9.6],
-        [3.6 * s, 108, -9.2],
-      ],
-      2.3,
-      0.18,
-      torso,
-    )
+  densify(b, (x, y, z, arm) => {
+    if (y > 160 || y < 66) return 9
+    if (Math.hypot(x, y - 107.6) < 3 && z > 6) return 0.7
+    if (arm < 0.5 && y > 116 && y < 157 && z > 0) return 1.4
+    if (y > 140) return 1.9
+    if (arm < 0.5 && y > 102 && z > 5) return 1.7
+    return arm < 0.5 ? 2.4 : 2.8
   })
-  // Grooves down the spine and the midline of the belly.
-  tube(b, [[0, 146, -7.8], [0, 126, -9.9], [0, 104, -9.6]], 1.3, -0.24, torso)
-  tube(b, [[0, 123, 12.4], [0, 112, 12.3], [0, 104, 12.0]], 1.0, -0.16, front)
-  // Faint tendinous lines across the rectus abdominis, and its outer edges.
-  for (const y of [119.2, 113.6])
-    tube(b, [[-5.2, y + 0.5, 11], [-1.2, y, 12.4], [1.2, y, 12.4], [5.2, y + 0.5, 11]], 0.9, -0.1, front)
-  both((s) =>
-    tube(b, [[6.4 * s, 123, 11], [6.9 * s, 114, 11.2], [6.2 * s, 104, 11]], 1.3, -0.12, front),
+  // An even chest wall first, without the cones the source has at the nipples.
+  const wall = chest_wall(b, (s, y) => y > 108 && y < 147 && Math.hypot(Math.abs(s) - 8.2, y - 128.6) > 4.2, 6)
+  for (let i = 0; i < count(b); i++) {
+    const [x, y, z] = get(b, i)
+    if (!torso(b, i) || z < 0) continue
+    const s = around(x, z)
+    const ax = Math.abs(s)
+    const r = Math.hypot(x, z - ribs.z)
+    const own = smoothstep(109, 115, y) * (1 - smoothstep(139, 145, y)) * (1 - smoothstep(14, 19, ax)) * (1 - smoothstep(0.02, 0.24, b.w[i]))
+    if (!own) continue
+    let to = mix(r, wall(s, y), own)
+    // Pectorals: a plate that thickens towards its lower outer edge and turns up into the armpit.
+    const border = curve_at([[0, 125.6], [5, 124.7], [9, 125.2], [13, 127.6], [16.5, 131.5], [20, 137]], ax)
+    const plate =
+      smoothstep(border - 1.2, border + 2.4, y) *
+      (1 - smoothstep(133, 147, y)) *
+      (0.3 + 0.7 * smoothstep(0.2, 4.6, ax)) *
+      (1 - smoothstep(13, 20, ax)) *
+      (1 - smoothstep(0.02, 0.3, b.w[i]))
+    to += 1.2 * plate
+    const k = to / r
+    set(b, i, [x * k, y, ribs.z + (z - ribs.z) * k])
+  }
+  // Silhouette: wider at the back muscles, narrower at the waist and the hips.
+  contour(b, {
+    side: [[62, 0], [74, -0.75], [84, -0.85], [94, -0.5], [104, -0.35], [112, -0.55], [119, -0.05], [128, 0.2], [138, 0.3], [143, 0]],
+    front: [[78, 0], [88, -0.35], [98, -0.5], [106, -0.35], [114, 0]],
+    back: [[70, 0], [84, 0.5], [92, 0.2], [100, 0], [106, -0.3], [114, -0.1], [126, 0.35], [138, 0.3], [147, 0]],
+  })
+  arm_contour(b, [[112, 0], [120, -0.1], [131, 0.05], [140, 0.4], [147, 0.25], [152, 0]])
+  both((s) => {
+    // Squarer shoulders: the outer end of the collarbone and the trapezius come up a little.
+    move(b, [18 * s, 148, -0.5], [10, 9, 9], [0.35 * s, 1.0, 0], bare)
+    move(b, [9 * s, 149, -2.2], [7, 5, 7], [0, 0.5, 0], bare)
+    // The chest runs on into the front of the shoulder: fill the hollow the source leaves between them.
+    swell(b, [13.6 * s, 137.5, 7], [6.5, 8.5, 6], 0.9, (b, i) => (b.mat[i] === skin ? 1 - smoothstep(0.35, 0.75, b.w[i]) : 0))
+    // Biceps in front, triceps behind, and the forearm below the elbow.
+    swell(b, [21.9 * s, 133.2, 3.6], [4.4, 9.5, 4.4], 0.45, bare)
+    swell(b, [22.4 * s, 136, -4.6], [4.6, 10, 4.4], 0.4, bare)
+    swell(b, [24.6 * s, 109.6, 2.2], [4.2, 9, 4.2], 0.4, bare)
+    // Collarbones, with a soft hollow above.
+    const clavicle: vec[] = [[1.8 * s, 145.6, 7.3], [6 * s, 146.3, 7.0], [10 * s, 147.4, 5.6], [14.5 * s, 148.9, 3.0]]
+    tube(b, clavicle, 1.9, 0.42, front)
+    tube(b, clavicle.map(([x, y, z]) => [x, y + 2.8, z - 1.2] as vec), 2.2, -0.38, front)
+    // Shoulder blades and the long back muscles either side of the spine.
+    swell(b, [9 * s, 136.5, -9.4], [6.5, 9.5, 4], 0.35, torso)
+    tube(b, [[3.6 * s, 138, -8.8], [3.6 * s, 124, -9.8], [3.8 * s, 106, -9]], 3.4, 0.3, torso)
+    // Outer edge of the rectus, down to the waistband.
+    tube(b, [[6.6 * s, 121, 11.4], [7.2 * s, 113, 11.4], [6.6 * s, 104, 11.2]], 2.4, -0.42, front)
+  })
+  // The spine, the midline of the belly and the two faint lines across it.
+  tube(b, [[0, 146, -7.8], [0, 126, -9.9], [0, 104, -9.6]], 2.4, -0.34, torso)
+  tube(b, [[0, 122, 12.4], [0, 112, 12.3], [0, 104, 12]], 1.9, -0.42, front)
+  for (const y of [119.4, 114])
+    tube(b, [[-5.4, y + 0.5, 11.4], [-1.6, y, 12.4], [1.6, y, 12.4], [5.4, y + 0.5, 11.4]], 1.6, -0.26, front)
+  // Run every volume into the next, most of all the chest into the shoulder.
+  fair(
+    b,
+    ([x, y, z]) => smoothstep(123, 129, y) * (1 - smoothstep(143, 148, y)) * smoothstep(8.5, 12, Math.abs(x)) * smoothstep(0, 3, z),
+    9,
   )
+  fair(b, ([, y], i) => 0.9 * smoothstep(98, 103, y) * (1 - smoothstep(143, 147, y)) * (1 - smoothstep(0.1, 0.5, b.w[i])), 4.2)
+  navel(b, 107.6)
+  // The source has creased elbows and forearms.
+  fair(b, ([, y], i) => smoothstep(0.5, 0.9, b.w[i]) * smoothstep(94, 100, y) * (1 - smoothstep(119, 123, y)), 5)
+  fit_girths(b, 'man')
+  level_edge(b, 104.2, -1)
 }
 
 function sculpt_man(b: body) {
   sculpt_man_body(b)
   const head: filter = (b, i) => b.mat[i] !== hair
   // Square, wider mandible with a defined angle.
-  both((s) => move(b, [5.7 * s, 156.4, 2.4], [3.1, 3.2, 4.4], [0.8 * s, -0.35, -0.1], head))
+  // It fades out behind the angle: the skin of the neck there must not move with the bone.
+  const jaw: filter = (b, i) => (b.mat[i] === hair ? 0 : smoothstep(1.6, 4.6, b.pos[i * 3 + 2] + 0.35 * (b.pos[i * 3 + 1] - 156)))
+  both((s) => move(b, [5.7 * s, 156.6, 3.2], [3.1, 3.4, 4.4], [0.7 * s, -0.3, 0], jaw))
   // Recess the neck just under the jaw so the mandible casts a clear edge.
   both((s) => swell(b, [4.9 * s, 152.6, 3.6], [2.3, 2.0, 3.0], -0.38, head))
   both((s) => move(b, [4.4 * s, 155.2, 6.4], [2.6, 2.2, 3.2], [0.35 * s, -0.18, 0.1], head))
@@ -690,21 +936,23 @@ function sculpt_man(b: body) {
   // Slightly more open eyes: lift the upper lid margin and its lashes, not the eyeball.
   const lid: filter = (b, i) => b.mat[i] === skin || b.mat[i] === 2
   both((s) => move(b, [3.2 * s, 166.88, 12.6], [1.75, 0.46, 1.3], [0, 0.15, 0.03], lid))
-  // The jaw and neck edits above leave ripples round the neck: smooth them out, keeping the chin, the
-  // jaw line and the Adam's apple.
-  relax(
+  // An even neck under the jaw line, then what shows on a lean one: the muscle that runs from behind the
+  // ear to the breastbone and the Adam's apple, both broad and low.
+  fair(
     b,
-    ([x, y, z], i) =>
-      b.mat[i] === skin
-        ? smoothstep(144.5, 147, y) *
-          (1 - smoothstep(155.5, 157.5, y)) *
-          (1 - smoothstep(9, 11.5, z) * smoothstep(152, 154, y)) *
-          (1 - 0.8 * Math.exp(-((x / 1.3) ** 2) - ((y - 149.7) / 1.8) ** 2) * smoothstep(5, 6.5, z))
-        : 0,
-    30,
+    ([, y, z]) => {
+      const top = mix(160, 153.4, smoothstep(0.5, 6, z))
+      return smoothstep(143, 146.5, y) * (1 - smoothstep(top - 2.5, top, y))
+    },
+    11,
   )
-  // Laryngeal prominence.
-  swell(b, [0, 149.7, 6.6], [1.05, 1.6, 1.3], 0.42, head)
+  both((s) =>
+    tube(b, [[6.3 * s, 157, 0.4], [5 * s, 153.5, 3.2], [3 * s, 149.4, 5.4], [1.5 * s, 146.4, 6.6]], 2.2, 0.24, (b, i) =>
+      b.mat[i] === skin ? 1 - smoothstep(150, 155, b.pos[i * 3 + 1]) : 0,
+    ),
+  )
+  swell(b, [0, 150.2, 6.6], [2.1, 2.6, 2.4], 0.5, head)
+  fair(b, ([, y, z]) => smoothstep(143, 146, y) * (1 - smoothstep(151.5, 153.5, y)) * smoothstep(1, 4, z), 4)
   beard(b)
   nails(b)
   // Smooth away the step left on the scalp by the old hair cap, so the new hairline sits on clean skin.
@@ -716,62 +964,122 @@ function sculpt_man(b: body) {
         : 0,
     60,
   )
+  lower_lashes(b, 0.5)
   short_cut(b)
 }
 
-// Round, fuller bust: along every ray from a centre behind the nipple the surface becomes the
-// smooth union of the chest and a sphere, so the lower pole fills out and the base blends into the
-// chest wall. The cups of the top follow because they are painted on the skin mesh.
-const bust = { radius: 7.3, forward: 1.8, blend: 3.0 }
-// Vertices the bust pushed out, smoothed afterwards.
-const moved = new Set<number>()
-function round_bust(b: body, sign: number) {
-  let tip = -1
+// Round, full breasts, held by the sports top. The cones of the source are taken off down to the chest
+// wall, and a new volume grows from a wide base on the ribs: a long, gentle slope above, a full and
+// even lower pole that stops above the band, and a soft valley where the fabric spans the middle.
+// The cups of the top follow because they are painted on the skin mesh.
+const bust = {
+  // Centre of the base: distance from the midline along the ribs, and height.
+  centre: [8.4, 121.2],
+  inner: 8.3,
+  outer: 9.6,
+  upper: 12,
+  lower: 7.4,
+  forward: 5.9,
+}
+function round_bust(b: body) {
+  const [cs, cy] = bust.centre
+  // Distance to the centre of a breast, 1 at the edge of its base.
+  const reach = (s: number, y: number) =>
+    Math.hypot((s - cs) / (s < cs ? bust.inner : bust.outer), (y - cy) / (y < cy ? bust.lower : bust.upper))
+  const wall = chest_wall(b, (s, y) => y > 106 && y < 139 && reach(Math.max(Math.abs(s), 3.5), y) > 0.97, 1.5)
+  const rise = (d: number) => (d >= 1 ? 0 : (1 - d ** 2.7) ** 1.35)
   for (let i = 0; i < count(b); i++) {
     const [x, y, z] = get(b, i)
-    if (!torso(b, i) || x * sign < 3 || x * sign > 14 || y < 110 || y > 128) continue
-    if (tip < 0 || z > b.pos[tip * 3 + 2]) tip = i
-  }
-  const apex = get(b, tip)
-  // Each breast points a little outwards and down.
-  const axis: vec = [0.2 * sign, -0.12, 1]
-  const length = Math.hypot(...axis)
-  const dir = axis.map((x) => x / length) as vec
-  const { radius, forward, blend } = bust
-  const centre = apex.map((x, d) => x + dir[d] * (forward - radius)) as vec
-  const n = normals(b)
-  for (let i = 0; i < count(b); i++) {
-    if (!torso(b, i)) continue
-    const p = get(b, i)
-    const r = p.map((x, d) => x - centre[d])
-    const d = Math.hypot(...r)
-    if (d > radius * 1.06 + blend || d < 1e-6) continue
-    const u = r.map((x) => x / d)
-    const facing = u[0] * dir[0] + u[1] * dir[1] + u[2] * dir[2]
-    // Stay off the armpit and the side of the chest.
-    const w = smoothstep(-0.25, 0.25, facing) * (1 - smoothstep(0.45, 0.95, u[0] * sign))
-    if (!w) continue
-    // Teardrop rather than a ball: the upper pole slopes into the chest, the lower pole is full.
-    const size = radius * (1 - 0.13 * smoothstep(0.25, 0.9, u[1]) + 0.04 * smoothstep(0.1, 0.7, -u[1]))
-    // Smooth maximum of the chest and the shape along the ray, softer where it meets the upper chest.
-    const soft = blend * (1 + 0.7 * smoothstep(0.15, 0.8, u[1]))
-    const h = Math.max(soft - Math.abs(d - size), 0) / soft
-    const union = Math.max(d, size) + (h * h * soft) / 4
-    const shift = w * (union - d)
-    if (shift > 0.02) moved.add(i)
-    // Near the edge of the top keep only the push along the normal: sliding along the skin
-    // would kink the printed binding of the armhole.
-    const along = shift * (u[0] * n[i * 3] + u[1] * n[i * 3 + 1] + u[2] * n[i * 3 + 2])
-    const slide = smoothstep(1.5, 3.5, Math.abs(b.u[i]))
-    set(b, i, p.map((x, j) => x + n[i * 3 + j] * along + (u[j] * shift - n[i * 3 + j] * along) * slide) as vec)
+    if (!torso(b, i) || z < 0) continue
+    const s = around(x, z)
+    const near = reach(Math.abs(s), y)
+    const own = (1 - smoothstep(0.95, 1.2, near)) * (1 - smoothstep(0.05, 0.3, b.w[i]))
+    if (!own) continue
+    const r = Math.hypot(x, z - ribs.z)
+    const k = mix(r, wall(s, y), own) / r
+    const base: vec = [x * k, y, ribs.z + (z - ribs.z) * k]
+    // Smooth maximum of both sides, so they meet in a valley and not in a crease.
+    const [a, c] = [rise(near), rise(reach(-Math.abs(s), y))]
+    // The fabric is stretched from one cup to the other and does not follow the skin down between them.
+    const span = 0.6 * rise(Math.abs(y - cy) / (y < cy ? bust.lower : bust.upper)) * (1 - smoothstep(3, 8.5, Math.abs(s)))
+    const h = (bust.forward * Math.log(Math.exp(6 * a) + Math.exp(6 * c) + Math.exp(6 * span) - 2)) / 6
+    // Each points forwards and a little outwards, whatever way the ribs under it face.
+    const side = Math.sign(x) * 0.3 * smoothstep(0, 9, Math.abs(s))
+    const length = Math.hypot(side, 1)
+    set(b, i, [base[0] + (side / length) * h * own, base[1], base[2] + h * own / length])
   }
 }
 
+// Eyelashes: the lower ones are a solid sheet that read as a dark band under the eye. Drawing them in
+// towards the eyeball leaves a fine line along the lid.
+function lower_lashes(b: body, keep: number) {
+  const eye = 1
+  both((sign) => {
+    const ball = [...Array(count(b)).keys()].filter((i) => b.mat[i] === eye && b.pos[i * 3] * sign > 0)
+    const middle = [0, 1].map((d) => {
+      const line = ball.map((i) => b.pos[i * 3 + d])
+      return (Math.min(...line) + Math.max(...line)) / 2
+    })
+    const front = Math.max(...ball.map((i) => b.pos[i * 3 + 2]))
+    const radius = 1.25
+    const centre: vec = [middle[0], middle[1], front - radius]
+    for (let i = 0; i < count(b); i++) {
+      const p = get(b, i)
+      if (b.mat[i] !== 2 || p[0] * sign < 0 || p[1] > centre[1] - 0.12) continue
+      const d = p.map((x, k) => x - centre[k])
+      const far = Math.hypot(...d)
+      const to = (radius + 0.1 + Math.max(0, far - radius - 0.1) * keep) / far
+      if (to < 1) set(b, i, p.map((_, k) => centre[k] + d[k] * to) as vec)
+    }
+  })
+}
+
+// Her body: the source is broad in the shoulders and straight in the waist. The contour draws one long
+// curve from the ribs to the hips, a flat belly and slimmer arms and legs, still an athletic build.
+function sculpt_woman_body(b: body) {
+  densify(b, (x, y, z, arm) => {
+    if (y > 147 || y < 14) return 9
+    if (Math.hypot(x, y - 99.2) < 3 && z > 6) return 0.7
+    if (arm < 0.5 && y > 108 && y < 136 && z > 0) return 1.25
+    if (arm < 0.5 && y > 90 && y < 146) return 1.8
+    return 2.4
+  })
+  fair(b, ([, y], i) => 0.9 * smoothstep(84, 92, y) * (1 - smoothstep(138, 143, y)) * (1 - smoothstep(0.1, 0.5, b.w[i])), 5)
+  round_bust(b)
+  // The fabric between the cups lies flat.
+  fair(b, ([x, y, z]) => (z > 4 ? (1 - smoothstep(2.5, 5.5, Math.abs(x))) * smoothstep(109, 114, y) * (1 - smoothstep(130, 135, y)) : 0), 11)
+  contour(b, {
+    side: [[18, 0], [30, -0.3], [44, -0.15], [60, -0.45], [72, -0.1], [84, 0.3], [92, 0.25], [99, -0.6], [107, -1.7], [113, -1.0], [119, 0], [126, 0.1], [138, -0.1], [142, -0.3], [146, -0.2]],
+    front: [[40, 0], [58, -0.4], [74, -0.2], [84, -0.5], [92, -1.1], [99, -1.0], [107, -0.7], [113, -0.35], [118, 0]],
+    back: [[18, 0], [30, -0.2], [44, 0], [60, -0.3], [72, 0], [84, 0.6], [92, 0.45], [100, -0.1], [106, -0.45], [113, -0.3], [122, 0]],
+  })
+  arm_contour(b, [[96, 0], [108, -0.15], [118, 0], [124, -0.2], [130, -0.85], [136, -1.0], [141, -0.3], [146, 0]])
+  both((s) => {
+    // Narrower shoulders.
+    move(b, [19.5 * s, 132, 0], [10, 15, 11], [-0.95 * s, -0.1, 0], (b, i) => b.mat[i] === skin)
+    // The hollow of the waist beside the belly, and the collarbones.
+    tube(b, [[6 * s, 112, 10], [6.6 * s, 104, 10.5], [6.2 * s, 96, 10]], 3, -0.3, torso)
+    const clavicle: vec[] = [[1.7 * s, 134.6, 6.0], [5.5 * s, 135.3, 5.8], [9.2 * s, 136.3, 4.6], [13 * s, 137.3, 2.2]]
+    tube(b, clavicle, 1.7, 0.3, torso)
+    tube(b, clavicle.map(([x, y, z]) => [x, y + 2.5, z - 1.1] as vec), 2, -0.28, torso)
+  })
+  tube(b, [[0, 112, 12.6], [0, 105, 12.8], [0, 99, 12.4]], 2, -0.3, torso)
+  tube(b, [[0, 134, -7], [0, 118, -6.4], [0, 100, -5]], 2.4, -0.25, torso)
+  navel(b, 99.2)
+  fit_girths(b, 'woman', 0.45)
+  level_edge(b, 96.9, -1)
+  level_edge(b, 111.5, 1)
+}
+
 function sculpt_woman(b: body) {
-  both((s) => round_bust(b, s))
-  // Even out the faceting the reshaping leaves in the triangles it stretched.
-  // Vertices near the edge of the top stay put: sliding them would bend its printed border.
-  relax(b, (_, i) => (moved.has(i) ? 0.6 * smoothstep(1.8, 3, Math.abs(b.u[i])) : 0), 6)
+  sculpt_woman_body(b)
+  // Fuller lips and the corners of the mouth a little up: a calm, friendly face.
+  stretch(b, [0, 146.75, 13.6], [2.6, 1.3, 1.8], [1.02, 1.16, 1.03], (b, i) => b.mat[i] === skin)
+  both((s) => move(b, [2.2 * s, 146.8, 12], [1.5, 1.1, 1.8], [0.05 * s, 0.17, -0.03], (b, i) => b.mat[i] === skin))
+  lower_lashes(b, 0.3)
+  // The crests of the bun were cut in sawteeth.
+  const seams = open_edges(b, bun)
+  relax(b, (_, i) => (b.mat[i] === bun && !seams.has(i) ? 0.8 : 0), 14)
   tidy_hairline(b)
   under_hair(b)
   nails(b)

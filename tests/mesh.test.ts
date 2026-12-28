@@ -117,3 +117,52 @@ test('el refinado curva el contorno sin abrir grietas ni mover las medidas', asy
     assert.ok(longest < 0.8, model + ': arista de ' + longest.toFixed(2) + ' cm en el pliegue')
   }
 })
+
+// Sculpting anything narrower than the triangles that carry it leaves lumps. On a clean trunk the
+// surface turns gently from each face to the next.
+for (const model of ['woman', 'man'] as const) {
+  test(model + ' | tronco continuo y brazos separados del cuerpo', async () => {
+    const file = await readFile(new URL('../public/' + model + '.bin', import.meta.url))
+    const mesh = parse_body(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer)
+    const { positions, details, indices } = mesh
+    const height = models[model].values[0]
+    const on_trunk = (i: number) =>
+      details[i * 4] === 0 &&
+      details[i * 4 + 3] < 0.05 &&
+      positions[i * 3 + 1] > height * 0.64 &&
+      positions[i * 3 + 1] < height * 0.82 &&
+      Math.abs(positions[i * 3]) < height * 0.09
+    const normal = (k: number) => {
+      const [a, b, c] = [0, 1, 2].map((s) => positions.subarray(indices[k + s] * 3, indices[k + s] * 3 + 3))
+      const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+      const v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]]
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+      const length = Math.hypot(...n) || 1
+      return n.map((x) => x / length)
+    }
+    const faces = new Map<string, number>()
+    const turns: number[] = []
+    for (let k = 0; k < indices.length; k += 3)
+      for (let side = 0; side < 3; side++) {
+        const [i, j] = [indices[k + side], indices[k + ((side + 1) % 3)]]
+        if (!on_trunk(i) || !on_trunk(j)) continue
+        const key = Math.min(i, j) + '_' + Math.max(i, j)
+        const other = faces.get(key)
+        if (other === undefined) {
+          faces.set(key, k)
+          continue
+        }
+        const [p, q] = [normal(other), normal(k)]
+        turns.push((Math.acos(Math.min(1, p[0] * q[0] + p[1] * q[1] + p[2] * q[2])) * 180) / Math.PI)
+      }
+    turns.sort((a, b) => a - b)
+    const bend = turns[Math.floor(turns.length * 0.99)]
+    assert.ok(bend < 20, 'giro entre caras de ' + bend.toFixed(1) + ' grados')
+    for (let y = height * 0.45; y < height * 0.74; y += 2) {
+      const arm = section(mesh, y, true)
+      if (!arm.length) continue
+      const gap = Math.min(...section(mesh, y, false).map(([x]) => x)) - Math.max(...arm.map(([x]) => x))
+      assert.ok(gap > 0.25, 'separación de ' + gap.toFixed(2) + ' cm a ' + y.toFixed(0) + ' cm de altura')
+    }
+  })
+}

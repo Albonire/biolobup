@@ -1,5 +1,6 @@
 import {
   useEffect as use_effect,
+  useLayoutEffect as use_layout_effect,
   useRef as use_ref,
   useState as use_state,
   type PointerEvent as pointer_event,
@@ -55,6 +56,12 @@ type stage_props = view_controls & {
   move_grip: (value: number) => void
 }
 
+// Where the camera was when the last step closed. The next one opens there and travels to its own framing.
+type framing = { fontSize: string; bottom: string; marginLeft: string }
+let last_shot: { model: model_id; angle: number; frame: framing } | null = null
+// The equivalent of `angle` nearest to `from`, so a turn never goes the long way round.
+const nearest = (angle: number, from: number) => angle + 360 * Math.round((from - angle) / 360)
+
 export function stage(props: stage_props) {
   const {
     model,
@@ -95,7 +102,10 @@ export function stage(props: stage_props) {
   const [active, set_active] = use_state('')
   // Handles and hints wait for the body, so they never float over an empty stage while it loads.
   const [shown, set_shown] = use_state(false)
-  const [angle, set_angle] = use_state(initial_angle)
+  const [from] = use_state(() => (last_shot?.model === model ? last_shot : null))
+  const [travelled, set_travelled] = use_state(!from)
+  const [travelling, set_travelling] = use_state(true)
+  const [angle, set_angle] = use_state(from ? from.angle : initial_angle)
   const [zoom, set_zoom] = use_state(initial_zoom)
   const rig = use_ref<HTMLDivElement>(null)
   const viewport = use_ref<HTMLDivElement>(null)
@@ -113,7 +123,6 @@ export function stage(props: stage_props) {
   const degrees = ((angle % 360) + 360) % 360
   const radians = (degrees * Math.PI) / 180
   const back_visible = degrees > 104 && degrees < 256
-  const active_angle = posture ? 90 : angle
   const pivot = height > 170 ? 165.25 : 152.45
   const arm_x = arm
     ? -(model === 'woman' ? 19.3 : 21.7) * Math.cos(radians) - (fold ? 5 : 0) * Math.sin(radians)
@@ -143,10 +152,18 @@ export function stage(props: stage_props) {
   angle_now.current = angle
   use_effect(() => {
     const current = angle_now.current
-    if (waist && phase === 1) animate_to(current + (((62 - current) % 360) + 540) % 360 - 180, 900, current)
-    if (waist && phase === 2) animate_to(current + (((initial_angle - current) % 360) + 540) % 360 - 180, 900, current)
+    if (waist && phase === 1) animate_to(nearest(62, current), 900, current)
+    if (waist && phase === 2) animate_to(nearest(initial_angle, current), 900, current)
     if (hip && phase === 1) animate_to(current + 360, wait_time(4, 1) - 150, current)
   }, [waist, hip, phase])
+  // The subject turns to their profile to have the head levelled, and back afterwards.
+  const was_posture = use_ref(posture)
+  use_effect(() => {
+    if (was_posture.current === posture) return
+    was_posture.current = posture
+    const current = angle_now.current
+    animate_to(nearest(posture ? 90 : initial_angle, current), 700, current)
+  }, [posture])
   use_effect(() => {
     const el = viewport.current!
     const wheel = (e: WheelEvent) => {
@@ -310,6 +327,33 @@ export function stage(props: stage_props) {
                 ? 'Mueve a la izquierda'
                 : 'Mueve a la derecha'
             : ''
+  const frame: framing = {
+    fontSize: posture
+      ? 'min(calc(var(--cm) * 3.8), 2.25cqw)'
+      : 'min(calc(var(--cm) * ' + zoom + '), ' + (fold ? '3.4cqw' : is_weight ? '1.92cqw' : '2.4cqw') + ')',
+    bottom: posture
+      ? 'calc(54% - ' + pivot + 'em)'
+      : zoom === 1 || is_weight
+        ? 'var(--base)'
+        : camera_bottom,
+    marginLeft:
+      is_weight && zoom > 1
+        ? -Math.min(27, (zoom - 1) * 15) + 'em'
+        : zoom > 1 && arm
+          ? -arm_x * 0.85 - (fold ? [0, 7, 14, 14, 14][phase] : 0) + 'em'
+          : '0em',
+  }
+  last_shot = { model, angle, frame: travelled ? frame : from!.frame }
+  // The first layout uses the old framing; measuring it commits it, so the change below is a transition.
+  use_layout_effect(() => {
+    if (travelled) return
+    rig.current!.getBoundingClientRect()
+    set_travelled(true)
+  }, [travelled])
+  use_effect(() => {
+    const timer = window.setTimeout(() => set_travelling(false), 1300)
+    return () => window.clearTimeout(timer)
+  }, [])
   const rotate_label = (Math.round(degrees) % 360) + '°'
   return (
     <section
@@ -380,61 +424,38 @@ export function stage(props: stage_props) {
           }
         }}
       >
-        <div
-          className="rig"
-          ref={rig}
-          style={{
-            fontSize: posture
-              ? 'min(calc(var(--cm) * 3.8), 2.25cqw)'
-              : 'min(calc(var(--cm) * ' +
-                zoom +
-                '), ' +
-                (fold ? '3.4cqw' : is_weight ? '1.92cqw' : '2.4cqw') +
-                ')',
-            bottom: posture
-              ? 'calc(54% - ' + pivot + 'em)'
-              : zoom === 1 || is_weight
-                ? 'var(--base)'
-                : camera_bottom,
-            marginLeft:
-              is_weight && zoom > 1
-                ? -Math.min(27, (zoom - 1) * 15) + 'em'
-                : zoom > 1 && arm
-                  ? -arm_x * 0.85 - (fold ? [0, 7, 14, 14, 14][phase] : 0) + 'em'
-                  : '0',
+        <anatomy.figure
+          {...{
+            model,
+            index,
+            angle,
+            pitch,
+            phase,
+            progress,
+            position,
+            tension,
+            handle,
+            paused,
+            posture,
+            balance,
+            reading,
           }}
+          on_ready={() => {
+            set_shown(true)
+            if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) set_angle(initial_angle)
+            // From the previous measurement, or with a slow sweep into the framing of the first one.
+            else if (from) animate_to(nearest(initial_angle, from.angle), 1200, from.angle)
+            else animate_to(initial_angle, 1500, initial_angle - 32)
+          }}
+          offset={fold && phase === 2 ? dock.offset : 0}
+          drop={fold && phase === 2 ? dock.drop : 0}
+          grip={grip}
+        />
+        <div
+          className={'rig' + (travelling ? ' travelling' : '')}
+          ref={rig}
+          style={travelled ? frame : from!.frame}
         >
-          <div className="platform">
-            <div className="platform_top" />
-          </div>
-          <div className="subject">
-            <anatomy.figure
-              {...{
-                model,
-                index,
-                angle: active_angle,
-                pitch,
-                phase,
-                progress,
-                position,
-                tension,
-                handle,
-                paused,
-                posture,
-                balance,
-                reading,
-              }}
-              on_ready={() => {
-                set_shown(true)
-                // A slow camera sweep into the framing of the step once the model is on screen.
-                if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches)
-                  animate_to(initial_angle, 1300, initial_angle - 32)
-              }}
-              offset={fold && phase === 2 ? dock.offset : 0}
-              drop={fold && phase === 2 ? dock.drop : 0}
-              grip={grip}
-            />
-          </div>
           {posture && (
             <div
               className={'frankfurt' + (pitch === 0 ? ' straight' : '')}
@@ -637,7 +658,7 @@ export function stage(props: stage_props) {
         </div>
       )}
       {fold && !back_visible && (
-        <button className="return_view" onClick={() => animate_to(angle + 188 - degrees)}>
+        <button className="return_view" onClick={() => animate_to(nearest(188, angle), 700)}>
           Volver al tríceps
         </button>
       )}
@@ -697,7 +718,7 @@ export function stage(props: stage_props) {
           aria-label="Restablecer vista"
           onClick={() => {
             set_zoom(initial_zoom)
-            animate_to(initial_angle)
+            animate_to(nearest(initial_angle, angle))
           }}
         >
           <icons.ScanIcon />

@@ -52,7 +52,7 @@ export function loupe({ reading, settled }: { reading: number; settled: boolean 
           </text>
         )
       })}
-      <text y="26" className="unit">
+      <text y="-28" className="unit">
         mm
       </text>
       <g className="needle" style={{ transform: 'rotate(' + turn + 'deg)' }}>

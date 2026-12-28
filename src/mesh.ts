@@ -4,7 +4,7 @@ export type mesh_data = {
   positions: Float32Array
   details: Float32Array
   shade: Float32Array
-  indices: Uint16Array
+  indices: Uint16Array | Uint32Array
 }
 
 // Sculpted meshes start with this tag ("AL" + format 2). The tagless legacy layout is the source format.
@@ -80,11 +80,37 @@ async function concat(head: Uint8Array, next: Uint8Array, reader: ReadableStream
   return new Blob(parts as BlobPart[]).arrayBuffer()
 }
 
+// Bodies that are ready, for a step that opens with its model already in memory.
+const loaded = new Map<model_id, mesh_data>()
+export const loaded_body = (model: model_id) => loaded.get(model)
+
+function prepare_body(model: model_id, buffer: ArrayBuffer) {
+  return new Promise<mesh_data>((resolve, reject) => {
+    const here = () => import('./prepare.ts').then(({ prepare }) => resolve(prepare(model, buffer))).catch(reject)
+    try {
+      const worker = new Worker(new URL('./body_worker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = (event: MessageEvent<mesh_data>) => {
+        resolve(event.data)
+        worker.terminate()
+      }
+      worker.onerror = () => {
+        worker.terminate()
+        void here()
+      }
+      // Copied, not transferred: the page still needs it if the worker fails.
+      worker.postMessage({ model, buffer })
+    } catch {
+      void here()
+    }
+  })
+}
+
 export function fetch_body(model: model_id) {
   if (!cache.has(model)) {
     const request = fetch('/' + model + '.bin').then(async (response) => {
       if (!response.ok) throw new Error('Model unavailable')
-      const body = parse_body(await read_with_progress(model, response))
+      const body = await prepare_body(model, await read_with_progress(model, response))
+      loaded.set(model, body)
       progress.set(model, 1)
       for (const listener of listeners) listener(model, 1)
       return body

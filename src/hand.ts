@@ -484,7 +484,8 @@ export function build_hand(step = 0.21): hand_mesh {
         const r = b.radii[1]
         const u = (along - 0.6 * len) / (r * 1.25)
         const w = dot(rel, side) / (r * 0.8)
-        nail = back * (1 - smoothstep(0.75, 1, Math.hypot(u, w))) * smoothstep(0.35 * r, 0.6 * r, up)
+        // A wide ramp, half way at the edge of the plate: the shader finds the edge between vertices.
+        nail = back * Math.min(1, Math.max(0, 1.5 - Math.hypot(u, w))) * smoothstep(0.35 * r, 0.6 * r, up)
       }
       // Signed distance along the finger to the nearest joint, for the knuckle creases.
       joint = along < len / 2 ? along : along - len

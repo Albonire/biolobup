@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { section, fetch_body, circumference, parse_body, mesh_magic } from '../src/mesh.ts'
 import { geometry, models } from '../src/protocol.ts'
+import { refine } from '../src/refine.ts'
 
 for (const model of ['woman', 'man'] as const) {
   test(model + ' | escala y perímetros de la malla 3D', async (context) => {
@@ -69,3 +70,50 @@ for (const model of ['woman', 'man'] as const) {
     }
   })
 }
+
+test('el refinado curva el contorno sin abrir grietas ni mover las medidas', async () => {
+  // Every edge must still be shared by two triangles that run along it in opposite ways.
+  const open_edges = ({ positions, indices }: { positions: Float32Array; indices: ArrayLike<number> }) => {
+    const ids = new Map<string, number>()
+    const id = (i: number) => {
+      const key = positions[i * 3] + '/' + positions[i * 3 + 1] + '/' + positions[i * 3 + 2]
+      if (!ids.has(key)) ids.set(key, ids.size)
+      return ids.get(key)!
+    }
+    const edges = new Map<string, number>()
+    for (let k = 0; k < indices.length; k += 3)
+      for (let side = 0; side < 3; side++) {
+        const a = id(indices[k + side])
+        const b = id(indices[k + ((side + 1) % 3)])
+        if (a === b) continue
+        const key = Math.min(a, b) + '_' + Math.max(a, b)
+        edges.set(key, (edges.get(key) ?? 0) + (a < b ? 1 : -1))
+      }
+    return [...edges.values()].filter((n) => n !== 0).length
+  }
+  for (const model of ['woman', 'man'] as const) {
+    const file = await readFile(new URL('../public/' + model + '.bin', import.meta.url))
+    const source = parse_body(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer)
+    const { target } = geometry(model, 2)
+    const body = refine(source, target)
+    assert.ok(body.positions.length > source.positions.length * 1.3, 'más vértices')
+    assert.equal(open_edges(body), open_edges(source), model + ': aristas abiertas')
+    for (const index of [3, 4, 5]) {
+      const { target: level, arm } = geometry(model, index)
+      const change = circumference(section(body, level, arm)) - circumference(section(source, level, arm))
+      assert.ok(Math.abs(change) < 0.4, model + ' ' + index + ': ' + change.toFixed(2) + ' cm')
+    }
+    // The skin at the fold is fine enough to be lifted between two fingers.
+    let longest = 0
+    const { positions, details, indices } = body
+    for (let k = 0; k < indices.length; k += 3)
+      for (let side = 0; side < 3; side++) {
+        const [a, b] = [indices[k + side], indices[k + ((side + 1) % 3)]]
+        const y = (positions[a * 3 + 1] + positions[b * 3 + 1]) / 2
+        if (details[a * 4 + 3] < 0.9 || details[b * 4 + 3] < 0.9 || positions[a * 3] > 0 || Math.abs(y - target) > 4) continue
+        if (positions[a * 3 + 2] > 0 || positions[b * 3 + 2] > 0) continue
+        longest = Math.max(longest, Math.hypot(positions[a * 3] - positions[b * 3], positions[a * 3 + 1] - positions[b * 3 + 1], positions[a * 3 + 2] - positions[b * 3 + 2]))
+      }
+    assert.ok(longest < 0.8, model + ': arista de ' + longest.toFixed(2) + ' cm en el pliegue')
+  }
+})

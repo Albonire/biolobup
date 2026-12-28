@@ -65,6 +65,11 @@ export function stadiometer() {
     }
   })
   label(rail, marks.material, 16, 206, [-5.2, 100, 2.1])
+  // The rail grows out of its base: everything above the cut is hidden.
+  const cut = new three.Plane(new three.Vector3(0, -1, 0), 210)
+  rail.traverse((part) => {
+    if (part instanceof three.Mesh) part.material.clippingPlanes = [cut]
+  })
   const carriage = new three.Group()
   carriage.userData.tool = 'height'
   group.add(carriage)
@@ -78,9 +83,11 @@ export function stadiometer() {
   return {
     group,
     carriage,
-    update(position: number, aligned: boolean, posture: boolean) {
+    rise(share: number) {
+      cut.constant = -4 + 214 * share
+    },
+    update(aligned: boolean, posture: boolean) {
       group.visible = !posture
-      carriage.position.y = position
       plate.material.color.setHex(aligned ? green : blue)
       grip.material.color.copy(plate.material.color)
     },

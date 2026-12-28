@@ -7,6 +7,7 @@ import { build_hand, mix_pose, type hand_mesh } from './hand'
 import { section, type mesh_data } from './mesh'
 import { caliper_open, clamp, flank_span, inhale_rise, models } from './protocol'
 import { headboard_hand, key_finger, palpate_hand, tape_hands } from './assist'
+import { turntable } from './floor'
 
 // The examiner's hand is meshed once, off the main thread when the browser allows it.
 let hand_job: Promise<hand_mesh> | null = null
@@ -65,46 +66,48 @@ function eye_centre(data: mesh_data) {
   return new three.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2)
 }
 
-export function create_view(
-  canvas: HTMLCanvasElement,
-  data: mesh_data,
-  height: number,
-  index: number,
-  target: number,
-) {
+// Everything that outlives a step: the canvas, the body, the turntable and the subject's own rhythm. One
+// WebGL context serves the whole visit, so changing the measurement moves the camera and swaps the
+// instruments while the person stays where they are, breathing.
+function open_studio() {
+  const canvas = document.createElement('canvas')
+  canvas.setAttribute('role', 'img')
   const renderer = new three.WebGLRenderer({ canvas, alpha: true, antialias: true })
+  renderer.localClippingEnabled = true
   const camera = new three.OrthographicCamera(-66, 66, 210, -16, 0.1, 600)
   camera.position.z = 300
   const scene = new three.Scene()
   const body = new three.Group()
   scene.add(body)
-  const geometry = new three.BufferGeometry()
-  geometry.setAttribute('position', new three.BufferAttribute(data.positions, 3))
-  geometry.setAttribute('details', new three.BufferAttribute(data.details, 4))
-  geometry.setAttribute('shade', new three.BufferAttribute(data.shade, 3))
-  geometry.setIndex(new three.BufferAttribute(data.indices, 1))
-  geometry.computeVertexNormals()
+  const floor = turntable()
+  scene.add(floor.mesh)
+  const light = new three.DirectionalLight(0xffffff, 2.05)
+  light.position.set(-1, 2, 4)
+  scene.add(light, new three.HemisphereLight(0xffffff, 0x809fd4, 1.62))
+  // An empty Vector4 starts with w = 1, which here would be a nod of the head or a dark shadow.
+  const nothing = () => new three.Vector4(0, 0, 0, 0)
   const uniforms = {
     tilt: { value: 0 },
     breath: { value: 0 },
-    fold: { value: new three.Vector4() },
-    jaw: { value: new three.Vector4() },
-    mark: { value: new three.Vector4() },
-    hand_shadow: { value: new three.Vector4() },
-    hand_soft: { value: new three.Vector4() },
-    tool_shadow: { value: new three.Vector4() },
-    tool_soft: { value: new three.Vector4() },
-    gaze: { value: new three.Vector4() },
+    fold: { value: nothing() },
+    jaw: { value: nothing() },
+    mark: { value: nothing() },
+    hand_shadow: { value: nothing() },
+    hand_soft: { value: nothing() },
+    tool_shadow: { value: nothing() },
+    tool_soft: { value: nothing() },
+    gaze: { value: nothing() },
     stretch: { value: 0 },
-    flank: { value: new three.Vector4() },
-    flank_show: { value: new three.Vector4() },
-    eye_centre: { value: eye_centre(data) },
-    stature: { value: height },
+    flank: { value: nothing() },
+    flank_show: { value: nothing() },
+    eye_centre: { value: new three.Vector3() },
+    stature: { value: 170 },
     clock_time: { value: 0 },
     balance: { value: 0 },
     still: { value: 0 },
-    stride: { value: index === 1 ? 0 : 1 },
+    stride: { value: 1 },
     blink: { value: 0 },
+    drawn: { value: 0 },
   }
   const material = new three.ShaderMaterial({
     vertexShader: vertex_shader,
@@ -112,8 +115,152 @@ export function create_view(
     uniforms,
     side: three.DoubleSide,
   })
-  const person = new three.Mesh(geometry, material)
+  const person = new three.Mesh(new three.BufferGeometry(), material)
+  person.frustumCulled = false
   body.add(person)
+  const people = new Map<mesh_data, { geometry: three.BufferGeometry; eyes: three.Vector3 }>()
+  // Puts a body on the turntable. True when it is not the one already there.
+  let present: mesh_data | null = null
+  function seat(data: mesh_data, height: number) {
+    if (present === data) return false
+    present = data
+    let entry = people.get(data)
+    if (!entry) {
+      const geometry = new three.BufferGeometry()
+      geometry.setAttribute('position', new three.BufferAttribute(data.positions, 3))
+      geometry.setAttribute('details', new three.BufferAttribute(data.details, 4))
+      geometry.setAttribute('shade', new three.BufferAttribute(data.shade, 3))
+      geometry.setIndex(new three.BufferAttribute(data.indices, 1))
+      geometry.computeVertexNormals()
+      entry = { geometry, eyes: eye_centre(data) }
+      people.set(data, entry)
+    }
+    person.geometry = entry.geometry
+    uniforms.eye_centre.value.copy(entry.eyes)
+    uniforms.stature.value = height
+    uniforms.drawn.value = 0
+    return true
+  }
+  return {
+    canvas,
+    renderer,
+    camera,
+    scene,
+    body,
+    floor,
+    uniforms,
+    person,
+    seat,
+    seated: () => present,
+    lost: false,
+    // Seconds the subject has been alive, which drive the breathing, the sway and the blinks.
+    elapsed: 0,
+    look: { yaw: 0, pitch: 0, head: 0, nod: 0, aim: 0, drift_yaw: 0, drift_pitch: 0, next_drift: 0, blink_at: -1e9 },
+    // The instruments of the previous step on their way out: moves them on, false once they are gone.
+    leaving: null as null | ((now: number, at_once?: boolean) => boolean),
+    close() {
+      for (const { geometry } of people.values()) geometry.dispose()
+      material.dispose()
+      floor.mesh.geometry.dispose()
+      floor.mesh.material.dispose()
+      renderer.dispose()
+      renderer.forceContextLoss()
+    },
+  }
+}
+let studio: ReturnType<typeof open_studio> | null = null
+
+// A still of the person alone, facing the viewer, for the record sheet: `frame` is the area in
+// centimetres (half width, bottom, top). The live view is put back before the browser paints.
+export function portrait(data: mesh_data, frame: [number, number, number], density = 4) {
+  if (!studio || studio.lost || studio.seated() !== data) return ''
+  const { canvas, renderer, camera, scene, body, person, floor, uniforms } = studio
+  const [half, bottom, top] = frame
+  const size = new three.Vector2()
+  renderer.getSize(size)
+  const camera_was = [camera.left, camera.right, camera.top, camera.bottom]
+  const turn = body.rotation.y
+  const hidden = [...scene.children, ...body.children].filter(
+    (item) => item.visible && item !== body && item !== person && item !== floor.mesh && !(item instanceof three.Light),
+  )
+  // Every deformation and mark off: standing at ease, eyes to the front.
+  const neutral = { drawn: 1, stride: 1 } as Record<string, number>
+  const kept = [uniforms, floor.uniforms].map((group) =>
+    Object.entries(group).map(([name, uniform]) => {
+      const value: unknown = uniform.value
+      return [name, uniform as { value: unknown }, typeof value === 'number' ? value : (value as three.Vector4).clone()] as const
+    }),
+  )
+  for (const [name, uniform, value] of kept[0]) {
+    if (name === 'eye_centre' || name === 'stature') continue
+    if (typeof value === 'number') uniform.value = neutral[name] ?? 0
+    else (uniform.value as three.Vector4).multiplyScalar(0)
+  }
+  floor.uniforms.level.value = floor.uniforms.turn.value = 0
+  floor.uniforms.intro.value = 1
+  floor.uniforms.radius.value = 40
+  floor.uniforms.feet.value.set(0, 1)
+  floor.uniforms.device.value.set(0, 0, 0, 0)
+  for (const item of hidden) item.visible = false
+  body.rotation.y = 0
+  Object.assign(camera, { left: -half, right: half, top, bottom })
+  camera.updateProjectionMatrix()
+  renderer.setSize(Math.round(2 * half * density), Math.round((top - bottom) * density), false)
+  renderer.render(scene, camera)
+  const still = document.createElement('canvas')
+  still.width = canvas.width
+  still.height = canvas.height
+  still.getContext('2d')!.drawImage(canvas, 0, 0)
+  for (const group of kept)
+    for (const [, uniform, value] of group) {
+      if (typeof value === 'number') uniform.value = value
+      else (uniform.value as three.Vector4).copy(value as three.Vector4)
+    }
+  for (const item of hidden) item.visible = true
+  body.rotation.y = turn
+  const [left, right, up, down] = camera_was
+  Object.assign(camera, { left, right, top: up, bottom: down })
+  camera.updateProjectionMatrix()
+  renderer.setSize(size.x, size.y, false)
+  renderer.render(scene, camera)
+  return still.toDataURL('image/png')
+}
+
+// The step on the turntable, kept to tell a change of measurement from a restart.
+let room_index = -1
+
+export function create_view(
+  host: HTMLElement,
+  data: mesh_data,
+  height: number,
+  index: number,
+  target: number,
+) {
+  if (studio?.lost || studio?.renderer.getContext().isContextLost()) {
+    studio.close()
+    studio = null
+  }
+  const room = (studio ??= open_studio())
+  const { canvas, renderer, camera, scene, body, floor, uniforms, person, look } = room
+  const on_lost = (event: Event) => {
+    event.preventDefault()
+    room.lost = true
+  }
+  canvas.addEventListener('webglcontextlost', on_lost)
+  host.append(canvas)
+  // A new person, or the same step again, starts clean; otherwise the old instruments leave on their own.
+  const arriving = room.seat(data, height)
+  if (arriving || room_index === index) room.leaving?.(0, true)
+  room_index = index
+  uniforms.breath.value = uniforms.stretch.value = 0
+  const ground = index === 1 ? -5 : 0
+  const plate = index === 1 ? 53.5 : 47
+  if (arriving) {
+    uniforms.stride.value = index === 1 ? 0 : 1
+    uniforms.balance.value = uniforms.tilt.value = 0
+    floor.uniforms.level.value = ground
+    floor.uniforms.radius.value = plate
+  }
   const tape = index >= 3 ? tape_mesh(index) : null
   const caliper = index === 2 ? caliper_mesh() : null
   const meter = index === 0 ? stadiometer() : null
@@ -121,9 +268,6 @@ export function create_view(
   const instrument = (tape ?? caliper ?? meter ?? scale)!.group
   if (meter || scale) scene.add(instrument)
   else body.add(instrument)
-  const light = new three.DirectionalLight(0xffffff, 2.05)
-  light.position.set(-1, 2, 4)
-  scene.add(light, new three.HemisphereLight(0xffffff, 0x809fd4, 1.62))
 
   // Examiner's hands for the other measurements, and the motions they go through.
   let board_hand: ReturnType<typeof headboard_hand> | null = null
@@ -263,7 +407,9 @@ export function create_view(
     target.set(a.x - ha * sun.x * reach, a.y - ha * sun.y * reach, b.x - hb * sun.x * reach, b.y - hb * sun.y * reach)
     soft.set(size[0] + 0.35 * ha, size[1] + 0.35 * hb, dark * lit * Math.exp(-ha / 5), dark * lit * Math.exp(-hb / 5))
   }
-  const motion = { stroke: 0, grasp: 0, reveal: 0, bite: 0, grip: 6.5 }
+  // Height of the instrument on screen, which glides to where the learner puts it.
+  let placed = 0
+  const motion = { stroke: 0, grasp: 0, reveal: 0, bite: 0, grip: 6.5, offset: 0, drop: 0 }
   const rates = { stroke: 1.15, grasp: 0.62, reveal: 1.6, bite: 3.5 }
   let last_pose = -1
   const posterior = (y: number) => {
@@ -289,7 +435,10 @@ export function create_view(
     }
     return clear
   }
+  // Set while the instruments are on their way out, after the step has closed.
+  let retreating = false
   function goals() {
+    if (retreating) return { stroke: motion.stroke, grasp: 0, reveal: 0, bite: 0 }
     const phase = state.phase
     const grasp = phase >= 2 ? 1 : phase === 1 && motion.stroke >= 1 ? 0.45 : 0
     return {
@@ -305,15 +454,68 @@ export function create_view(
     const dt = clamp((now - motion_time) / 1000, 0, 0.1)
     motion_time = now
     if (!state) return false
-    if (!caliper) return assist(now, dt)
+    const shared = settle(now, dt)
+    const own = proceed(now, dt)
+    if (room.leaving && !room.leaving(now)) room.leaving = null
+    return shared || own || !!room.leaving
+  }
+  // Parts of the scene every step has: the camera, the turntable and the person on it.
+  let gliding = false
+  let still_goal = 0
+  function settle(now: number, dt: number) {
+    const snap = reduce.matches
+    let moving = false
+    const approach = (at: { value: number }, goal: number, rate: number) => {
+      if (at.value === goal) return
+      at.value += (goal - at.value) * (snap ? 1 : 1 - Math.exp(-dt * rate))
+      if (Math.abs(at.value - goal) < 0.002) at.value = goal
+      else moving = true
+    }
+    const travel = (at: { value: number }, goal: number, seconds: number) => {
+      if (at.value === goal) return
+      at.value = snap ? goal : at.value + clamp(goal - at.value, -dt / seconds, dt / seconds)
+      if (at.value !== goal) moving = true
+    }
+    approach(uniforms.tilt, (state.pitch * Math.PI) / 180, 16)
+    approach(uniforms.balance, scale && state.phase === 1 ? state.balance * 0.19 : 0, 14)
+    approach(uniforms.still, still_goal, 6)
+    approach(floor.uniforms.level, ground, 5)
+    approach(floor.uniforms.radius, plate, 5)
+    // The drawing of the figure and, a little ahead of it, of the turntable.
+    travel(uniforms.drawn, 1, 1.5)
+    travel(floor.uniforms.intro, 1, 1.1)
+    // On and off the scale, one foot after the other, once the examiner has zeroed it.
+    const aboard = !scale || (state.phase > 0 && now - boarded > 750)
+    if (scale && state.phase > 0 && state.paused) uniforms.stride.value = 1
+    else travel(uniforms.stride, aboard ? 1 : 0, 1)
+    const walk = smooth(0, 1, uniforms.stride.value)
+    floor.uniforms.turn.value = body.rotation.y
+    floor.uniforms.feet.value.x = -36 * (1 - walk)
+    const print = { value: floor.uniforms.feet.value.y }
+    approach(print, (scale ? 1 - walk : 1) * smooth(0, 0.3, uniforms.drawn.value), 9)
+    floor.uniforms.feet.value.y = print.value
+    if (gliding) {
+      resize()
+      gliding = rig.getAnimations().some((item) => item.playState === 'running')
+      moving = true
+    }
+    return moving
+  }
+  // What this step's own instruments are doing.
+  function proceed(now: number, dt: number) {
+    const gap = state.position - placed
+    const settled = Math.abs(gap) < 0.02 || reduce.matches
+    placed = settled ? state.position : placed + gap * (1 - Math.exp(-dt * 20))
+    if (tape && !retreating) fit_tape()
+    if (!caliper) return assist(now, dt) || !settled
     const snap = reduce.matches
     const goal = goals()
-    if (!state.phase) motion.stroke = 0
-    let moving = false
+    if (!state.phase && !retreating) motion.stroke = 0
+    let moving = !settled
     for (const key of ['stroke', 'grasp', 'reveal', 'bite'] as const) {
       const current = motion[key]
       if (current === goal[key]) continue
-      const step = rates[key] * dt
+      const step = rates[key] * dt * (retreating ? 2.4 : 1)
       motion[key] = snap ? goal[key] : current + clamp(goal[key] - current, -step, step)
       if (Math.abs(motion[key] - goal[key]) < 1e-4) motion[key] = goal[key]
       moving ||= motion[key] !== goal[key]
@@ -322,15 +524,43 @@ export function create_view(
     const next = goals()
     moving ||= (['stroke', 'grasp', 'reveal', 'bite'] as const).some((key) => motion[key] !== next[key])
     const ease = snap ? 1 : 1 - Math.exp(-dt * 14)
-    motion.grip += (state.grip - motion.grip) * ease
-    if (Math.abs(motion.grip - state.grip) < 0.01) motion.grip = state.grip
-    else moving = true
+    for (const key of ['grip', 'offset', 'drop'] as const) {
+      motion[key] += (state[key] - motion[key]) * ease
+      if (Math.abs(motion[key] - state[key]) < 0.01) motion[key] = state[key]
+      else moving = true
+    }
     pose_fold()
     return moving
   }
+  // After the step has closed: the instruments draw back while the next step is already on.
+  function retreat(now: number, at_once = false) {
+    if (!retreating) {
+      retreating = true
+      opened = motion_time = now
+    }
+    const dt = clamp((now - motion_time) / 1000, 0, 0.1)
+    motion_time = now
+    if (state && !at_once && now - opened < 1100 && proceed(now, dt)) return true
+    for (const part of [instrument, hand?.group, feeler?.rig.group, ...(holders?.hands.map((rig) => rig.group) ?? [])]) {
+      part?.removeFromParent()
+      part?.traverse((item) => {
+        if (!(item instanceof three.Mesh)) return
+        item.geometry.dispose()
+        item.material.dispose()
+      })
+    }
+    // Leave the skin as it was, unless the step now open draws there.
+    if (caliper) for (const part of [uniforms.fold, uniforms.jaw, uniforms.hand_soft, uniforms.tool_soft]) part.value.set(0, 0, 0, 0)
+    if (caliper && room_index !== 5) uniforms.mark.value.set(0, 0, 0, 0)
+    if (index === 3) uniforms.flank_show.value.set(0, 0, 0, 0)
+    if ((meter || scale) && room_index > 1) floor.uniforms.device.value.set(0, 0, 0, 0)
+    return false
+  }
   function pose_fold() {
     if (!caliper) return
-    const { position, phase, reading, offset, drop } = state
+    const { phase, reading } = state
+    const position = placed
+    const { offset, drop } = motion
     const [mark_x, mark_z] = posterior(position)
     // Pencil cross, drawn across then down.
     uniforms.mark.value.set(mark_x, position, motion.stroke, 0)
@@ -377,8 +607,8 @@ export function create_view(
       position,
       mark_z - 0.5 * at_mark,
       phase,
-      phase === 2 ? offset : 0,
-      phase === 2 ? drop : 0,
+      offset,
+      drop,
       Math.min(mm, dial_range + 5),
       smooth(0, 1, motion.reveal),
     )
@@ -397,44 +627,56 @@ export function create_view(
   let attention: three.Vector3 | null = null
   const watched = new three.Vector3()
   // The head piece glides down from the top of the rail when the step opens.
-  const opened = performance.now()
+  let opened = performance.now()
   function assist(now: number, dt: number) {
     const snap = reduce.matches
     const { phase, progress } = state
     let moving = false
+    const entered = snap ? 1 : clamp((now - opened) / 1000, 0, 1)
     if (meter) {
       // Breathing in deeply straightens the spine; the head piece rides up on the crown.
       const inhale = phase === 1 ? smooth(0, 0.8, progress) : phase === 2 ? 1 : 0
       uniforms.stretch.value = -inhale_rise * (1 - inhale)
       uniforms.breath.value = 0.75 * inhale
-      const intro = snap ? 1 : smooth(0, 1, (now - opened) / 1100)
-      meter.carriage.position.y = Math.max(state.position, height + uniforms.stretch.value) + 14 * (1 - intro) ** 2
-      moving ||= intro < 1
-      if (board_hand) board_hand.group.visible = !state.posture
+      // The rail rises out of its base and the head piece comes down it.
+      const intro = snap || retreating ? 1 : smooth(0, 1, (now - opened - (arriving ? 950 : 650)) / 1000)
+      const risen = retreating ? 1 - entered : snap ? 1 : smooth(0, 1, (now - opened - (arriving ? 300 : 0)) / 900)
+      meter.rise(risen)
+      floor.uniforms.device.value.set(-32, 3, 2, 0.6 * risen)
+      meter.carriage.position.y = Math.max(placed, height + uniforms.stretch.value) + 14 * (1 - intro) ** 2 + (retreating ? 60 * entered : 0)
+      moving ||= intro < 1 || (retreating && entered < 1)
+      meter.carriage.visible = retreating || risen > 0.985
+      if (board_hand) board_hand.group.visible = !state.posture && !retreating
     }
     if (scale) {
       // CERO is pressed before the person steps on.
       const press = phase === 0 ? 0 : phase === 1 ? clamp((now - boarded) / 750, 0, 1) : 1
-      const depth = finger ? finger.update(press, elapsed) : 0
+      const depth = finger && !retreating ? finger.update(press, room.elapsed) : 0
+      if (finger && retreating) finger.rig.group.visible = false
+      // It slides in from the side as the person steps down for it, and out again at the end.
+      const slide = retreating ? entered * entered * entered : (1 - entered) ** 3
+      scale.group.position.x = 90 * slide
+      floor.uniforms.device.value.set(90 * slide, 20, 9, 0.62 * (1 - slide))
+      moving ||= entered < 1
       scale.press(depth, phase > 0 && press > 0.45)
       moving ||= phase === 1 && press < 1
       body.updateMatrixWorld()
       attention = phase === 1 && press < 1 ? body.worldToLocal(watched.copy(scale.key)) : null
     }
     if (tape) {
-      const shown = !(index === 3 && phase < 2)
+      const shown = !retreating && !(index === 3 && phase < 2)
       if (shown !== tape_motion.shown) {
         tape_motion.shown = shown
-        tape_motion.wrap = 0
+        if (shown) tape_motion.wrap = 0
       }
       const goal = shown ? 1 : 0
       if (tape_motion.wrap !== goal) {
-        tape_motion.wrap = snap ? goal : Math.min(1, tape_motion.wrap + dt / 1.1)
+        tape_motion.wrap = snap ? goal : clamp(tape_motion.wrap + (shown ? dt / 1.1 : -dt / 0.4), 0, 1)
         moving = true
       }
-      tape.group.visible = shown
+      tape.group.visible = shown || tape_motion.wrap > 0
       tape.reveal(smooth(0, 1, tape_motion.wrap))
-      holders?.update(tape.crossing, tape.outward, shown ? smooth(0.5, 1, tape_motion.wrap) : 0, index === 5 ? 3.4 : 5.2)
+      holders?.update(tape.crossing, tape.outward, tape.group.visible ? smooth(0.5, 1, tape_motion.wrap) : 0, index === 5 ? 3.4 : 5.2)
       attention = shown && tape_motion.wrap < 1 ? watched.copy(tape.crossing) : null
     }
     if (index === 3) {
@@ -444,7 +686,7 @@ export function create_view(
       const crest = target - flank_span
       uniforms.flank_show.value.set(+(p > 0.3), +(p > 0.6), +(p > 0.82), 1)
       if (feeler) {
-        if (phase !== 1) feeler.update(touch, lean, 99)
+        if (phase !== 1 || retreating) feeler.update(touch, lean, 99)
         else {
           const rub = (a: number, b: number) => 0.35 * Math.sin(((p - a) / (b - a)) * Math.PI * 3) * smooth(a, a + 0.03, p) * (1 - smooth(b - 0.03, b, p))
           const y =
@@ -548,7 +790,6 @@ export function create_view(
   let frame = 0
   let last = performance.now()
   let boarded = 0
-  let elapsed = 0
   const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
 
   // Gaze. The eyes follow the pointer anywhere on the page (a touch for a few seconds) with small
@@ -563,7 +804,6 @@ export function create_view(
   window.addEventListener('pointermove', follow, { passive: true })
   window.addEventListener('pointerdown', follow, { passive: true })
   document.documentElement.addEventListener('mouseleave', lose)
-  const look = { yaw: 0, pitch: 0, head: 0, nod: 0, aim: 0, drift_yaw: 0, drift_pitch: 0, next_drift: 0, blink_at: -1e9 }
   const seen = new three.Vector3()
   function gaze(now: number, dt: number) {
     let yaw = 0
@@ -623,30 +863,44 @@ export function create_view(
   function tick(now: number, force = false) {
     frame = 0
     const awake = !reduce.matches && !state.paused
-    const stepping = scale && state.phase > 0 && uniforms.stride.value < 1
     const tweening = advance(now)
-    if (awake || stepping || tweening) frame = requestAnimationFrame(tick)
+    if (awake || tweening) frame = requestAnimationFrame(tick)
     // About 30 frames per second keeps breathing and blinking fluid without running the GPU flat out.
     if (!force && now - last < 32 && frame && !tweening) return
     const dt = Math.max(0, Math.min(0.09, (now - last) / 1000))
-    if (awake) elapsed += dt
+    if (awake) room.elapsed += dt
     last = now
-    uniforms.clock_time.value = elapsed
+    uniforms.clock_time.value = room.elapsed
     if (awake) gaze(now, dt)
-    const blink = elapsed % 10.8
+    const blink = room.elapsed % 10.8
     const distance = Math.min(Math.abs(blink - 2.83), Math.abs(blink - 6.3), Math.abs(blink - 10.05))
     const startled = (now - look.blink_at) / 1000 - 0.09
     uniforms.blink.value = awake ? Math.max(Math.exp(-125 * distance * distance), Math.exp(-125 * startled * startled)) : 0
-    if (scale && state.phase > 0) uniforms.stride.value = awake ? clamp((now - boarded - 750) / 1000, 0, 1) : 1
     renderer.render(scene, camera)
   }
+  function fit_tape() {
+    if (!tape) return
+    const { tension, reading } = state
+    const breath = uniforms.breath.value
+    const fit_key = [placed.toFixed(2), tension, breath, reading].join('/')
+    if (last_fit === fit_key) return
+    tape.fit(data, placed, tension, breath, reading)
+    last_fit = fit_key
+  }
   function draw(next: view_state) {
-    const { angle, pitch, phase, position, tension, progress, balance, reading, posture } = next
+    const { angle, phase, position, progress, balance, reading, posture } = next
     if (scale && phase === 1 && !state?.phase) boarded = performance.now()
-    if (!state) motion.grip = next.grip
+    if (!state) {
+      motion.grip = next.grip
+      placed = position
+    }
+    // The caliper comes in where the learner will find it, then glides to where they put it.
+    if (state?.phase !== phase) {
+      motion.offset = next.offset
+      motion.drop = next.drop
+    }
     state = next
-    uniforms.tilt.value = (pitch * Math.PI) / 180
-    uniforms.still.value =
+    still_goal =
       posture ||
       index === 2 ||
       index === 5 ||
@@ -656,20 +910,12 @@ export function create_view(
         : tape
           ? 0.24
           : 1
-    uniforms.balance.value = balance * 0.19 * (scale && phase === 1 ? 1 : 0)
     body.rotation.y = (angle * Math.PI) / 180
     // Normal breathing until the expiration, which empties the belly under the tape.
-    const breath = index === 3 ? 0.81 * (1 - (phase === 3 ? progress : phase > 3 ? 1 : 0)) : 0
-    if (index !== 0) uniforms.breath.value = breath
-    const fit_key = [position, tension, breath, reading].join('/')
-    if (tape && last_fit !== fit_key) {
-      tape.fit(data, position, tension, breath, reading)
-      last_fit = fit_key
-    }
-    meter?.update(position, position === target, posture)
+    if (index !== 0) uniforms.breath.value = index === 3 ? 0.81 * (1 - (phase === 3 ? progress : phase > 3 ? 1 : 0)) : 0
+    meter?.update(position === target, posture)
     if (index === 5) uniforms.mark.value.set(posterior(target)[0], target, 1, 0)
     scale?.update(reading, phase, balance)
-    pose_fold()
     cancelAnimationFrame(frame)
     tick(performance.now(), true)
   }
@@ -677,34 +923,32 @@ export function create_view(
     if (state && !frame) tick(performance.now(), true)
   }
   reduce.addEventListener('change', resume)
-  const viewport = canvas.closest('.viewport')!
-  const subject = canvas.parentElement!
-  // The camera only covers what the viewport shows, plus a margin for zoom and pan transitions, so a
-  // close view gets the full pixel budget instead of a stretched crop of the whole scene.
+  const viewport = host.closest('.viewport')!
+  const rig = viewport.querySelector('.rig')!
+  // The canvas covers the viewport and the camera follows the rig, which the page moves and scales with
+  // its handles and guides. While it glides, the camera is refitted on every frame.
   function resize() {
     const area = viewport.getBoundingClientRect()
-    const rig = subject.getBoundingClientRect()
-    const cm = rig.height / 200
-    if (cm <= 0) return
-    const pad_x = (0.2 * area.width) / cm
-    const pad_y = (0.12 * area.height) / cm
-    camera.top = clamp(Math.ceil((rig.bottom - area.top) / cm + pad_y), 1, 210)
-    camera.bottom = clamp(Math.floor((rig.bottom - area.bottom) / cm - pad_y), -16, camera.top - 1)
-    camera.left = clamp(Math.floor((area.left - rig.left) / cm - 60 - pad_x), -66, 65)
-    camera.right = clamp(Math.ceil((area.right - rig.left) / cm - 60 + pad_x), camera.left + 1, 66)
+    const box = rig.getBoundingClientRect()
+    const cm = box.height / 200
+    if (cm <= 0 || area.width < 1 || area.height < 1) return
+    camera.left = (area.left - box.left) / cm - 60
+    camera.right = (area.right - box.left) / cm - 60
+    camera.top = (box.bottom - area.top) / cm
+    camera.bottom = (box.bottom - area.bottom) / cm
     camera.updateProjectionMatrix()
-    const span = camera.top - camera.bottom
-    const width = camera.right - camera.left
-    canvas.style.top = 200 - camera.top + 'em'
-    canvas.style.height = span + 'em'
-    canvas.style.left = 60 + camera.left + 'em'
-    canvas.style.width = width + 'em'
-    // About 1.5 device pixels per CSS pixel, within a budget of 2.6 megapixels.
-    const budget = Math.min(1, Math.sqrt(2.6e6 / (width * span * (cm * 1.52) ** 2)))
-    const w = Math.max(1, Math.round(width * cm * 1.52 * budget))
-    const h = Math.max(1, Math.round((w * span) / width))
+    // One and a half to two device pixels per CSS pixel, within a budget of 2.6 megapixels.
+    const density = Math.min(clamp(window.devicePixelRatio || 1, 1.5, 2), Math.sqrt(2.6e6 / (area.width * area.height)))
+    const w = Math.max(1, Math.round(area.width * density))
+    const h = Math.max(1, Math.round(area.height * density))
     if (canvas.width !== w || canvas.height !== h) renderer.setSize(w, h, false)
   }
+  const glide = (event: Event) => {
+    if (event.target !== rig) return
+    gliding = true
+    resume()
+  }
+  rig.addEventListener('transitionrun', glide)
   resize()
   return {
     draw,
@@ -714,17 +958,12 @@ export function create_view(
       disposed = true
       cancelAnimationFrame(frame)
       reduce.removeEventListener('change', resume)
+      rig.removeEventListener('transitionrun', glide)
+      canvas.removeEventListener('webglcontextlost', on_lost)
       window.removeEventListener('pointermove', follow)
       window.removeEventListener('pointerdown', follow)
       document.documentElement.removeEventListener('mouseleave', lose)
-      scene.traverse((item) => {
-        if (item instanceof three.Mesh) {
-          item.geometry.dispose()
-          item.material.dispose()
-        }
-      })
-      renderer.dispose()
-      renderer.forceContextLoss()
+      room.leaving = room.lost ? null : retreat
     },
   }
 }

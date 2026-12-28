@@ -2,33 +2,27 @@
 .expanded {position: fixed; inset: 0; z-index: 3; background: radial-gradient(ellipse, #fff, #eaf1fa)}
 .viewport {position: absolute; inset: 0; container-type: size; cursor: grab;touch-action:none}
 .rig {
-  --base: clamp(87px, 12cqh, 144px);
+  --base: clamp(98px, 13.4cqh, 150px);
   --cm: min(calc((100cqh - var(--base) - 29px) / 200), calc(100cqw / 119));
   position: absolute;
   left: 50%;
   width: 120em;
   height: 200em;
   transform: translateX(-50%);
-  transition: bottom .32s ease, font-size .32s ease;
+  transition: bottom .42s cubic-bezier(.3,.1,.2,1), font-size .42s cubic-bezier(.3,.1,.2,1), margin-left .42s cubic-bezier(.3,.1,.2,1);
 }
+/* From one measurement to the next the camera travels: slower, and it lands gently. */
+.rig.travelling {transition-duration: 1.15s; transition-timing-function: cubic-bezier(.45,.05,.2,1)}
 .viewport:active {cursor:grabbing}
 /* A close view runs into the side columns: fade it out there instead of cutting it off. */
-@media (min-width:800px) {.stage:not(.expanded) > .viewport {mask-image:linear-gradient(to right,transparent,#000 40px,#000 calc(100% - 40px),transparent)}}
+@media (min-width:800px) {.stage:not(.expanded) > .viewport {mask-image:linear-gradient(to right,transparent,#0003 26px,#000b 66px,#000 104px,#000 calc(100% - 60px),#0008 calc(100% - 26px),transparent)}}
 /* The viewport's own outline would be clipped by the stage, so the stage draws it. */
 .viewport:focus-visible {outline:0}
 .stage:has(> .viewport:focus-visible) {outline:3px solid #5185f0;outline-offset:-3px;border-radius:14px}
-.platform, .platform_top {position:absolute; left:50%; transform:translateX(-50%); border-radius:50%}
-.platform {
-  bottom:-8em; width:94em; height:16em;
-  background:radial-gradient(closest-side, #95abd29c, #cbdcf27a 63%, #fff8 97%, #bdd1eb);
-  box-shadow:0 1px 1px #8daacf88, 0 2em 4em -1em #728fb745;
-}
-.platform_top {inset:9% 3%;transform:none;border:1px solid #bdcfea}
-.platform_top::before {content:'';position:absolute;inset:30% 24%;border-radius:50%;background:#374e7e4a;filter:blur(2em)}
-.subject {position:absolute;pointer-events:none;inset:0;transition:opacity .36s}
-.figure {position:absolute;left:-6em;width:132em;display:block;opacity:0;transition:opacity .32s;pointer-events:none}
+.figure {position:absolute;inset:0;opacity:0;transition:opacity .3s;pointer-events:none}
 .figure.ready {opacity:1}
-.loading_model {position:absolute;bottom:45%;left:50%;transform:translateX(-50%);text-align:center;max-width:248px;font-size:14px;color:var(--muted);display:grid;justify-items:center;gap:9px}
+.figure canvas {display:block;width:100%;height:100%}
+.loading_model {position:absolute;z-index:2;bottom:45%;left:50%;transform:translateX(-50%);text-align:center;max-width:248px;font-size:14px;color:var(--muted);display:grid;justify-items:center;gap:9px}
 .loading_model .progress {width:150px;height:4px;border-radius:4px;background:#dbe5f2;overflow:hidden}
 .loading_model .progress i {display:block;height:100%;background:var(--blue);transform-origin:left;transition:transform .2s}
 .loading_model .progress.waiting i {width:36%;animation:waiting 1.2s ease-in-out infinite}
@@ -50,7 +44,11 @@
 .handle::before {content: ''; position: absolute; inset: -7px; border-radius: 50%; border: 1.5px solid #407fe65c; animation: pulse 2.4s infinite}
 @keyframes pulse {0% {transform: scale(.74)} 80%,100% {transform: scale(1.4); opacity: 0}}
 .aligned .handle {background: var(--green); box-shadow: 0 0 0 5px #16795c18}
-.aligned .handle::before {animation: none; border-color: transparent}
+.aligned .handle::before {animation: locked .5s ease-out both; border-color: var(--green)}
+@keyframes locked {from {transform: scale(.7); opacity: 1} to {transform: scale(1.75); opacity: 0}}
+.handle {transition: background-color .25s, box-shadow .25s}
+/* A step of a button or a key glides; under the pointer the instrument stays with the finger. */
+.viewport:not(.dragging) .instrument {transition: bottom .16s ease-out, opacity .35s}
 .instrument:active .handle {box-shadow: 0 0 0 6px #2867ef36}
 .toolbar {
   position: absolute; bottom: 17px; left: 50%; transform: translateX(-50%);
@@ -73,8 +71,7 @@
 .marker {--reach:44px}
 .tape .handle,.marker .handle {margin-left:var(--reach)}
 .return_view {position:absolute;background:white;bottom:85px;left:50%;transform:translateX(-50%);padding:8px 15px;font-size:13px;color:var(--blue)}
-.weighing .rig {--base:clamp(101px,14cqh,172px)}
-.weighing .platform {bottom:-13em;width:107em}
+.weighing .rig {--base:clamp(116px,16.4cqh,182px)}
 .drag_hint {position:absolute;top:16px;left:50%;transform:translateX(-50%);pointer-events:none;white-space:nowrap;display:flex;align-items:center;gap:7px;background:#fffffff0;border:1px solid #d7e3f3;font-size:13px;color:var(--blue);padding:7px 12px;border-radius:12px}
 .loading_model {pointer-events:auto}
 .viewport.dragging {cursor:grabbing!important}
@@ -115,7 +112,7 @@
 }
 
 @media(max-width:390px){.toolbar button{width:28px}.toolbar .rotate{min-width:59px;padding:0 3px}.toolbar span{margin:0 2px}}
-@media(prefers-reduced-motion:reduce){.handle::before{animation:none}}
+@media(prefers-reduced-motion:reduce){.handle::before{animation:none}.aligned .handle::before{opacity:0}}
 .reading_hint {top:auto;bottom:80px;color:#233f64;font-weight:650;font-variant-numeric:tabular-nums;box-shadow:0 3px 15px #324f7c1a}
 @media(max-width:1100px) and (min-width:901px){.toolbar button{width:31px}.toolbar span{margin:0 3px}}
 @media(max-width:360px){.toolbar button{width:26px}.toolbar span{display:none}.toolbar .rotate{min-width:47px;font-size:12px}.toolbar .rotate svg{display:none}}
@@ -171,7 +168,7 @@
 .loupe.display .bezel {fill:#d0e2f9}
 .loupe.display .lcd {fill:#28466b}
 .loupe.display text {fill:#f2fcff;text-anchor:end;dominant-baseline:auto;font-variant-numeric:tabular-nums}
-.loupe.display .digits {font:700 44px ui-monospace,SFMono-Regular,Menlo,monospace}
+.loupe.display .digits {font:700 43px ui-monospace,SFMono-Regular,Menlo,monospace}
 .loupe.display .unit {font-size:15px;fill:#c9dcf4}
 .loupe.display .flag {font-size:9.5px;letter-spacing:.06em;text-anchor:start;fill:#56739a}
 .loupe.display .flag.on {fill:#a2f6dc}
@@ -185,4 +182,18 @@
 .drag_hint.breathing svg {animation:breathe 2.6s ease-in-out infinite}
 .drag_hint.breathing.out svg {animation-duration:3s;animation-direction:reverse}
 @keyframes breathe {0%,100% {transform:scale(.82);opacity:.6} 50% {transform:scale(1.18);opacity:1}}
-.stage.waiting :is(.subject ~ *, .drag_hint, .return_view) {visibility:hidden}
+/* The handles and guides come in once the camera has nearly arrived. */
+.stage.waiting :is(.rig > *, .drag_hint, .return_view) {visibility:hidden}
+.rig.travelling > * {opacity:0}
+.rig > * {transition:opacity .35s}
+.drag_hint {animation:hint .35s cubic-bezier(.2,.8,.3,1)}
+@keyframes hint {from {opacity:0;translate:0 -8px}}
+.landmark, .grip_span {animation:guides .5s ease-out}
+@keyframes guides {from {opacity:0}}
+/* The arrows of the turn button turn with the body. */
+.toolbar .rotate svg {transition:none}
+/* Beside the magnifier, never under it. */
+.stage:has(.loupe) .drag_hint {left:12px;right:calc(clamp(118px,15cqw,168px) + 26px);width:fit-content;margin-inline:auto;transform:none;white-space:normal;text-wrap:balance}
+@media (max-width:710px) {.stage:has(.loupe) .drag_hint {right:134px}}
+/* On a narrow stage the magnifier would cover the handle of the head piece: it sits lower. */
+@media (max-width:1150px) {.loupe.rule {top:36%}}

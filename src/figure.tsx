@@ -1,5 +1,6 @@
-import { useEffect as use_effect, useRef as use_ref, useState as use_state } from 'react'
-import { download_share, fetch_body, watch_download } from './mesh'
+import { useEffect as use_effect, useLayoutEffect as use_layout_effect, useRef as use_ref, useState as use_state } from 'react'
+import { download_share, fetch_body, loaded_body, watch_download } from './mesh'
+import type { mesh_data } from './mesh'
 import type { create_view, view_state } from './renderer'
 import { models, geometry, type model_id } from './protocol'
 
@@ -11,11 +12,22 @@ type figure_props = view_state & {
 }
 type view = ReturnType<typeof create_view>
 
+// The 3D code once it has loaded. With it and the body in memory a step opens in the same frame, so the
+// person never leaves the screen between two measurements.
+let studio_code: typeof import('./renderer') | null = null
+const load_code = () => import('./renderer').then((code) => (studio_code = code))
+
+// A still of the model for the record sheet, or nothing while the 3D view is not running.
+export function take_portrait(model: model_id, frame: [number, number, number]) {
+  const data = loaded_body(model)
+  return (data && studio_code?.portrait(data, frame)) || ''
+}
+
 export function figure(props: figure_props) {
   const { model, index, handle } = props
-  const canvas = use_ref<HTMLCanvasElement>(null)
+  const host = use_ref<HTMLDivElement>(null)
   const latest = use_ref(props)
-  const [status, set_status] = use_state('loading')
+  const [status, set_status] = use_state(() => (studio_code && loaded_body(model) ? 'ready' : 'loading'))
   const [retry, set_retry] = use_state(0)
   const [share, set_share] = use_state(() => download_share(model))
   use_effect(() => {
@@ -33,8 +45,8 @@ export function figure(props: figure_props) {
     })
     return () => cancelAnimationFrame(frame)
   }, [props])
-  use_effect(() => {
-    const el = canvas.current!
+  use_layout_effect(() => {
+    const el = host.current!
     let closed = false
     const { height, target } = geometry(model, index)
     let resize_frame = 0
@@ -46,56 +58,57 @@ export function figure(props: figure_props) {
       })
     }
     const observer = new ResizeObserver(refresh)
-    const rig = el.closest('.rig')!
-    rig.addEventListener('transitionend', refresh)
-    const lost = (event: Event) => {
-      event.preventDefault()
-      set_status('error')
+    const lost = () => set_status('error')
+    let canvas: HTMLCanvasElement | null = null
+    const start = (renderer: typeof import('./renderer'), data: mesh_data) => {
+      handle.current = renderer.create_view(el, data, height, index, target)
+      canvas = el.querySelector('canvas')!
+      canvas.setAttribute('aria-label', models[model].name + ', modelo anatómico en 3D')
+      canvas.addEventListener('webglcontextlost', lost)
+      handle.current.draw(latest.current)
+      observer.observe(el)
+      set_status('ready')
+      latest.current.on_ready?.()
+      // Fetch the other model while the learner works, so switching is instant.
+      const other = model === 'woman' ? 'man' : 'woman'
+      const idle = window.requestIdleCallback ?? ((task: () => void) => window.setTimeout(task, 1500))
+      idle(() => void fetch_body(other).catch(() => {}))
     }
-    el.addEventListener('webglcontextlost', lost)
-    const code = import('./renderer')
-    const body = fetch_body(model)
-    Promise.all([code, body])
-      .then(([renderer, data]) => {
-        if (closed) return
-        handle.current = renderer.create_view(el, data, height, index, target)
-        handle.current.draw(latest.current)
-        observer.observe(el.parentElement!)
-        observer.observe(el.closest('.viewport')!)
-        set_status('ready')
-        latest.current.on_ready?.()
-        // Fetch the other model while the learner works, so switching is instant.
-        const other = model === 'woman' ? 'man' : 'woman'
-        const idle = window.requestIdleCallback ?? ((task: () => void) => window.setTimeout(task, 1500))
-        idle(() => void fetch_body(other).catch(() => {}))
-      })
-      .catch(async () => {
-        // Tell a failed download apart from a browser that cannot start WebGL.
-        const missing = await Promise.all([code, body]).then(
-          () => false,
-          () => true,
-        )
-        if (!closed) set_status(missing ? 'missing' : 'error')
-      })
+    const at_hand = loaded_body(model)
+    if (studio_code && at_hand) {
+      try {
+        start(studio_code, at_hand)
+      } catch {
+        set_status('error')
+      }
+    } else {
+      const code = load_code()
+      const body = fetch_body(model)
+      Promise.all([code, body])
+        .then(([renderer, data]) => {
+          if (!closed) start(renderer, data)
+        })
+        .catch(async () => {
+          // Tell a failed download apart from a browser that cannot start WebGL.
+          const missing = await Promise.all([code, body]).then(
+            () => false,
+            () => true,
+          )
+          if (!closed) set_status(missing ? 'missing' : 'error')
+        })
+    }
     return () => {
       closed = true
       cancelAnimationFrame(resize_frame)
       observer.disconnect()
-      rig.removeEventListener('transitionend', refresh)
-      el.removeEventListener('webglcontextlost', lost)
+      canvas?.removeEventListener('webglcontextlost', lost)
       handle.current?.dispose()
       handle.current = null
     }
   }, [model, index, retry])
   return (
     <>
-      <canvas
-        key={retry}
-        ref={canvas}
-        className={'figure ' + status}
-        role="img"
-        aria-label={models[model].name + ', modelo anatómico en 3D'}
-      />
+      <div key={retry} ref={host} className={'figure ' + status} />
       {status === 'loading' && (
         <div className="loading_model" role="status">
           <span>Preparando modelo…</span>

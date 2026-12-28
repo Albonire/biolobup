@@ -161,8 +161,10 @@ export function examiner_hand(data: hand_mesh, right = false): examiner_hand {
   const material = new three.ShaderMaterial({
     vertexShader: prop_vertex,
     fragmentShader: prop_fragment,
-    uniforms: { fade: { value: 9 } },
+    uniforms: { fade: { value: 7 } },
     side: three.DoubleSide,
+    // Only the end of the sleeve is see-through; the hand itself is drawn solid.
+    transparent: true,
   })
   const mesh = new three.Mesh(geometry, material)
   mesh.frustumCulled = false

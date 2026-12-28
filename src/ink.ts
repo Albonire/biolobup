@@ -20,8 +20,11 @@ const library = `
     return dot_*(1.-smoothstep(.3,.7,fwidth(p.x*scale)+fwidth(p.y*scale)));
   }
   // Engraved shading: cross-hatching in the shadows, paper grain, ink outline and the blue palette.
-  vec3 engrave(float value, vec3 at, float facing, float ink_weight){
-    float shadow=1.-smoothstep(.34,.74,value);
+  // wash is the tone laid over the drawing: at 0 only the outline and the hatching are on the paper.
+  vec3 engrave(float value, vec3 at, float facing, float ink_weight, float wash){
+    float shadow=1.-smoothstep(mix(.5,.34,wash),mix(.96,.74,wash),value);
+    ink_weight=mix(2.4,ink_weight,wash);
+    value=mix(1.03,value,wash);
     float hatch_a=stroke(dot(at,vec3(.57,.82,.05))*3.4+sin(at.z*.35)*.4,.13);
     float hatch_b=stroke(dot(at,vec3(-.62,.76,.2))*3.1,.11);
     value-=ink_weight*shadow*(.09*hatch_a+.08*smoothstep(.45,.8,shadow)*hatch_b);
@@ -175,6 +178,8 @@ export const fragment_shader = `
   uniform vec4 hand_soft;
   uniform vec4 tool_shadow;
   uniform vec4 tool_soft;
+  // Share of the figure drawn so far, from the feet up: the outline and hatching go first, the tone after.
+  uniform float drawn;
   varying float rear;
   ${library}
   float capsule(vec2 p, vec4 ends, vec4 soft){
@@ -185,6 +190,14 @@ export const fragment_shader = `
   }
   void main() {
     bool male = stature>170.;
+    float wash = 1.;
+    if(drawn<1.){
+      // Each pencil stroke runs a little further or less than its neighbours.
+      float ragged=5.*hash(vec3(floor(dot(surface,vec3(.57,.82,.05))*.9),1.,4.))+3.*hash(floor(surface*1.7));
+      float age=drawn*(stature+62.)-surface.y-ragged;
+      if(age<0.) discard;
+      wash=smoothstep(8.,46.,age);
+    }
     vec3 N = normalize(n);
     vec3 L = normalize(vec3(-.62,.82,.57));
     float facing = abs(N.z);
@@ -212,6 +225,8 @@ export const fragment_shader = `
     }
     float crease=smoothstep(.1,.55,length(fwidth(N)));
     float cheek=length(vec2((x-4.)*.59,(dy+2.3)*.84));
+    // The side of the head turns away from the light, round the ears.
+    float temple=.17*smoothstep(.7,.91,h)*smoothstep(5.8,7.6,x)*(1.-smoothstep(0.,4.,abs(dy)));
     if(info.x<.5){
       if(male && z>6.){
         // Areolae and nipples.
@@ -265,10 +280,11 @@ export const fragment_shader = `
         value-=(.48+.07*sin(x*27.-dy*14.))*brow;
       }
       value+=.046*(1.-smoothstep(.3,1.9,cheek))*smoothstep(8.,10.,z);
-      value-=.17*smoothstep(.7,.91,h)*smoothstep(5.8,7.6,x)*(1.-smoothstep(0.,4.,abs(dy)));
+      value-=temple;
       value-=.155*(1.-smoothstep(.0,3.,abs(dy+11.)))*smoothstep(3.,9.,z);
       // Lips: darker vermilion with a soft highlight on the lower lip.
-      float mouth_y=dy+(male?7.1:6.6);
+      // Her mouth turns up a little at the corners.
+      float mouth_y=dy+(male?7.1:6.6-.13*smoothstep(1.,2.3,x));
       float mouth=length(vec2(x*.45,mouth_y*1.28));
       float lips=(1.-smoothstep(.55,1.05,length(vec2(x/(male?2.15:2.2),mouth_y/(male?.62:.78)))))*smoothstep(11.,13.,z);
       value-=(male?.07:.12)*lips;
@@ -296,7 +312,9 @@ export const fragment_shader = `
         float cloth=.5+.2*wrap+.07*facing-.078*stripe;
         cloth*=mix(.7,1.,ao);
         float belt=abs((h-.556)*stature+.58*cos(x*.13));
-        float seam=h<.59?min(belt,abs(x-abs(z)*.09-14.)):abs((h-(male?.675:.699))*stature+.49*cos(x*.38));
+        // The side seams follow her thigh as it narrows, down to the hem.
+        float side=male?14.:14.-2.8*smoothstep(.52,.39,h);
+        float seam=h<.59?min(belt,abs(x-abs(z)*.09-side)):abs((h-(male?.675:.699))*stature+.49*cos(x*.38));
         cloth-=.15*(1.-smoothstep(.02,.18,seam));
         cloth+=.085*(1.-smoothstep(.03,.19,abs(seam-.29)));
         // Topstitching: short dashes beside each seam.
@@ -334,7 +352,7 @@ export const fragment_shader = `
     }else if(info.x<2.5){
       // Lashes: a heavy upper line, a light broken lower one. Lighter on him.
       float lower=1.-smoothstep(-.35,.05,dy);
-      value=mix(male?.33:.23, male?.62:.5, lower);
+      value=mix(male?.33:.23, .62, lower);
     }else if(info.x>4.5){
       // Short combed hair: fibres follow the sculpted locks.
       float lock=info.y;
@@ -350,15 +368,21 @@ export const fragment_shader = `
       float tone=hash(vec3(floor(lock),.5,1.7))-.5;
       float hair_value=.3+.16*wrap+.05*fine+.05*clump+.2*sheen+.06*tone;
       hair_value*=mix(.6,1.,ao);
-      // Sparse hairline: below full density only scattered hairs remain and the scalp shows between them.
-      // The front edge is crisp; over the ears and at the nape the clipper fades it out over a couple of
-      // centimetres, thinning hair by hair.
-      float sides=smoothstep(.9,1.5,abs(atan(surface.x,surface.z-3.9)));
-      float density=smoothstep(.02,mix(.24,.7,sides),edge);
-      float hairs=max(stipple(surface,30.),stipple(surface+.21,19.)*.8)*smoothstep(.0,.04,edge);
-      float grain=hash(floor(surface*24.));
-      if(density<.12+.8*grain && hairs<.5) discard;
-      value=hair_value+.16*(1.-density)*(1.-.5*hairs);
+      // The hairline is a clipper fade, not a cut edge: towards the rim the shell takes the tone of the skin
+      // under it, over a couple of centimetres round the ears and at the nape and quickly at the forehead.
+      float round=atan(surface.x,surface.z-3.9);
+      float sides=smoothstep(.9,1.5,abs(round));
+      float skin=value+.16*(wrap-.62)-.03-.13*smoothstep(.3,.85,curve)+.04*smoothstep(.3,.9,-curve);
+      skin-=temple+max(baked.z,0.)*(.05+.11*(stipple(surface,26.)*.7+stipple(surface+.37,17.)*.3));
+      float cover=smoothstep(.006,mix(.26,.92,sides),edge);
+      // Clipped hairs: short strokes, each column of them with its own start; they thin out with the fade.
+      float column=floor(round*92.);
+      float grain=hash(vec3(column,floor(surface.y*2.4+hash(vec3(column,2.,6.))*7.),3.));
+      grain=mix(.5,grain,1.-smoothstep(.5,1.2,fwidth(round)*92.));
+      float edging=4.*cover*(1.-cover);
+      cover=clamp(cover+(grain-.5)*.42*edging,0.,1.);
+      // A clean start: no tone at all where the shell ends.
+      value=mix(skin,hair_value,cover*smoothstep(.006,.05,edge));
     }else{
       bool female=!male;
       float xx=surface.x/(female?7.85:8.1);
@@ -382,7 +406,7 @@ export const fragment_shader = `
       }
     }
     float ink_weight=info.x>2.5?.35:info.x<.5&&d<-.1?.7:1.;
-    gl_FragColor=vec4(engrave(value,surface,facing,ink_weight),1.);
+    gl_FragColor=vec4(engrave(value,surface,facing,ink_weight,wash),1.);
   }
 `
 
@@ -425,8 +449,9 @@ export const prop_fragment = `
     float wrap=(lit+.5)/1.5;
     float value;
     float weight=.7;
+    float alpha=1.;
     if(fabric.x>.5){
-      // White coat sleeve: soft folds, a turned cuff with topstitching, fading out like a sketch.
+      // White coat sleeve: soft folds, a turned cuff with topstitching, left unfinished like a drawing.
       float along=fabric.y;
       float cloth=.84+.15*wrap+.05*facing;
       // Turning edges darken so the white cotton keeps its outline against the pale ground.
@@ -441,8 +466,18 @@ export const prop_fragment = `
       if(!gl_FrontFacing) cloth-=.3;
       value=cloth*mix(.8,1.,ao);
       weight=.45;
-      float gone=smoothstep(fade,fade+12.,along);
-      if(hash(floor(vec3(gl_FragCoord.xy*.5,1.)))<gone) discard;
+      // Past fade the tone gives way to pencil strokes along the sleeve, each ending where it likes.
+      // The far side of the tube is left out there, or it would show through the near one.
+      if(!gl_FrontFacing && along>fade-2.) discard;
+      float strand=atan(surface.z*1.25,surface.x)*8.5;
+      float reach=fade+3.5+9.*hash(vec3(floor(strand),3.,7.));
+      float pencil=stroke(strand,.2*(1.-smoothstep(reach-5.,reach,along)))*step(along,reach);
+      float outline=(1.-smoothstep(.12,.4,facing))*(1.-smoothstep(fade+3.,fade+10.,along));
+      float tone=1.-smoothstep(fade-1.5,fade+5.5,along);
+      alpha=max(tone,.8*max(pencil,outline));
+      if(!gl_FrontFacing) alpha*=1.-smoothstep(1.5,fade-2.,along);
+      if(alpha<.02) discard;
+      value=mix(value,.5,(1.-tone)*pencil);
     }else{
       value=.7+.27*wrap-.17*pow(1.-facing,1.6);
       value*=mix(.6,1.,ao);
@@ -455,12 +490,13 @@ export const prop_fragment = `
       value-=.13*near*lines*joint.y;
       // Nails: pale glossy plates with a lighter free edge.
       float nail=max(-baked.z,0.);
-      if(nail>0.){
+      if(nail>.2){
         float gloss=pow(max(dot(N,normalize(L+vec3(0.,0.,1.))),0.),16.);
-        value=mix(value,.86+.12*gloss,smoothstep(.25,.7,nail));
-        value-=.12*smoothstep(.05,.3,nail)*(1.-smoothstep(.3,.6,nail));
+        float blur=fwidth(nail)+.015;
+        value=mix(value,.84+.14*gloss,smoothstep(.5-blur,.5+blur,nail));
+        value-=.2*(1.-smoothstep(.02,.03+blur,abs(nail-.5)));
       }
     }
-    gl_FragColor=vec4(engrave(value,surface,facing,weight),1.);
+    gl_FragColor=vec4(engrave(value,surface,facing,weight,1.),alpha);
   }
 `

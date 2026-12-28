@@ -52,7 +52,7 @@ export function loupe({ reading, settled }: { reading: number; settled: boolean 
           </text>
         )
       })}
-      <text y="26" className="unit">
+      <text y="-28" className="unit">
         mm
       </text>
       <g className="needle" style={{ transform: 'rotate(' + turn + 'deg)' }}>
@@ -71,6 +71,9 @@ function graduations(reading: number, around = 16) {
     return { mm, at: (mm - reading * 10) * 6, cm: mm % 10 === 0, half: mm % 5 === 0 }
   })
 }
+
+// Figures fade out before the rim of the lens cuts them.
+const clear = (at: number, from: number, to: number) => Math.min(1, Math.max(0, (to - Math.abs(at)) / (to - from)))
 
 function lens(clip: string, children: ReactNode) {
   return (
@@ -108,7 +111,11 @@ export function tape_loupe({ reading, settled, caption }: { reading: number; set
         {graduations(reading).map(({ mm, at, cm, half }) => (
           <g key={mm} transform={'translate(' + at + ' 0)'}>
             <line y1={-28} y2={cm ? 2 : half ? -10 : -18} className={cm ? 'major' : half ? 'mid' : ''} />
-            {cm && <text y="17">{mm / 10}</text>}
+            {cm && (
+              <text y="17" opacity={clear(at, 60, 74)}>
+                {mm / 10}
+              </text>
+            )}
           </g>
         ))}
         {/* The zero end, with its blue tab, overlaps from the left. */}
@@ -139,14 +146,19 @@ export function rule_loupe({ reading, settled, caption }: { reading: number; set
         {graduations(reading).map(({ mm, at, cm, half }) => (
           <g key={mm} transform={'translate(0 ' + -at + ')'}>
             <line x1={-12} x2={cm ? -44 : half ? -33 : -24} className={cm ? 'major' : half ? 'mid' : ''} />
-            {cm && <text x="-66">{mm / 10}</text>}
+            {cm && (
+              <text x="-61" opacity={clear(at, 42, 54)}>
+                {mm / 10}
+              </text>
+            )}
           </g>
         ))}
         <g className="headboard">
           <rect x="-11" y="-110" width="120" height="110" />
           <rect x="-11" y="-4" width="120" height="4" className="face_edge" />
         </g>
-        <line x1="-100" x2="100" y1="0" y2="0" className="index" />
+        {/* Short of the figures, so the line never strikes through one. */}
+        <line x1="-45" x2="100" y1="0" y2="0" className="index" />
       </>,
     ),
   )
@@ -173,25 +185,25 @@ export function display_loupe({
     settled,
     <svg viewBox="-100 -62 200 124" aria-hidden="true">
       <rect x="-97" y="-59" width="194" height="118" rx="16" className="bezel" />
-      <rect x="-84" y="-44" width="168" height="78" rx="6" className="lcd" />
-      <text x="54" y="-3" className="digits">
+      <rect x="-84" y="-45" width="168" height="84" rx="6" className="lcd" />
+      <text x="54" y="9" className="digits">
         {format(reading)}
       </text>
-      <text x="76" y="18" className="unit">
+      <text x="76" y="9" className="unit">
         kg
       </text>
-      <text x="-74" y="-30" className="flag on">
+      <text x="-74" y="-31" className="flag on">
         CERO
       </text>
       {balance !== null && (
         <g className="balance">
-          <rect x="-50" y="21" width="100" height="3" rx="1.5" />
-          <rect x="-8" y="18.5" width="16" height="8" rx="2" className="centre" />
-          <rect x={-2.5 + balance} y="16" width="5" height="13" rx="1.5" className={'dot' + (balance === 0 ? ' on' : '')} />
+          <rect x="-50" y="26.5" width="100" height="3" rx="1.5" />
+          <rect x="-8" y="24" width="16" height="8" rx="2" className="centre" />
+          <rect x={-2.5 + balance} y="21.5" width="5" height="13" rx="1.5" className={'dot' + (balance === 0 ? ' on' : '')} />
         </g>
       )}
       {balance === null && (
-        <text x="-74" y="25" className={'flag' + (settled ? ' on' : '')}>
+        <text x="-74" y="30" className={'flag' + (settled ? ' on' : '')}>
           ESTABLE
         </text>
       )}

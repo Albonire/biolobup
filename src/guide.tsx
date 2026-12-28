@@ -1,4 +1,4 @@
-import { useEffect as use_effect, useState as use_state } from 'react'
+import { useEffect as use_effect, useState as use_state, type CSSProperties } from 'react'
 import * as icons from '@phosphor-icons/react'
 import {
   geometry,
@@ -28,6 +28,7 @@ import {
 } from './protocol'
 import { circumference, fetch_body, section, watch_download, type mesh_data } from './mesh'
 import * as scene from './stage'
+import * as figures from './readout'
 
 export function diagram({ index, model }: { index: number; model: model_id }) {
   const woman = model === 'woman' && index === 0
@@ -373,7 +374,8 @@ export function simulation({
           {substeps[index].map((name, i, all) => (
             <li
               key={name}
-              className={i < substep || (ready && i === all.length - 1) ? 'done' : i === substep ? 'current' : ''}
+              className={i < substep || (ready && i === all.length - 1) ? 'done' : i === substep ? (timing ? 'current timed' : 'current') : ''}
+              style={timing && i === substep ? ({ '--share': progress } as CSSProperties) : undefined}
               aria-current={i === substep ? 'step' : undefined}
             >
               <span>{name}</span>
@@ -391,7 +393,7 @@ export function simulation({
           </span>
         </button>
         <p className={'instruction' + (error ? ' error' : '')} aria-live="polite">
-          {error || instruction}
+          <span key={error || instruction}>{error || instruction}</span>
         </p>
         {weight && phase === 1 && (
           <label className="tension balance">
@@ -423,13 +425,9 @@ export function simulation({
           <div>
             <span>{posture ? 'Inclinación' : pinching ? 'Pellizco sobre la cruz' : 'Lectura'}</span>
             <div className="digits">
-              {posture
-                ? pitch + '°'
-                : pinching
-                  ? format(grip)
-                  : reading === null
-                    ? '--,-'
-                    : format(reading)}{' '}
+              <figures.readout
+                value={posture ? pitch + '°' : pinching ? format(grip) : reading === null ? '--,-' : format(reading)}
+              />{' '}
               {!posture && <small>{pinching ? 'cm' : step.unit}</small>}
             </div>
           </div>
@@ -471,7 +469,7 @@ export function simulation({
             </div>
           )}
         </div>
-        <button className="primary" onClick={action} disabled={timing} aria-busy={timing}>
+        <button className={'primary' + (ready ? ' done' : '')} onClick={action} disabled={timing} aria-busy={timing}>
           {timing && <span style={{ width: progress * 100 + '%' }} />}
           {ready && complete ? 'Finalizar sesión' : label}
           {timing ? <icons.ClockIcon /> : <icons.ArrowRightIcon weight="bold" />}

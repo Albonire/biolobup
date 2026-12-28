@@ -84,20 +84,22 @@ function open_studio() {
   const light = new three.DirectionalLight(0xffffff, 2.05)
   light.position.set(-1, 2, 4)
   scene.add(light, new three.HemisphereLight(0xffffff, 0x809fd4, 1.62))
+  // An empty Vector4 starts with w = 1, which here would be a nod of the head or a dark shadow.
+  const nothing = () => new three.Vector4(0, 0, 0, 0)
   const uniforms = {
     tilt: { value: 0 },
     breath: { value: 0 },
-    fold: { value: new three.Vector4() },
-    jaw: { value: new three.Vector4() },
-    mark: { value: new three.Vector4() },
-    hand_shadow: { value: new three.Vector4() },
-    hand_soft: { value: new three.Vector4() },
-    tool_shadow: { value: new three.Vector4() },
-    tool_soft: { value: new three.Vector4() },
-    gaze: { value: new three.Vector4() },
+    fold: { value: nothing() },
+    jaw: { value: nothing() },
+    mark: { value: nothing() },
+    hand_shadow: { value: nothing() },
+    hand_soft: { value: nothing() },
+    tool_shadow: { value: nothing() },
+    tool_soft: { value: nothing() },
+    gaze: { value: nothing() },
     stretch: { value: 0 },
-    flank: { value: new three.Vector4() },
-    flank_show: { value: new three.Vector4() },
+    flank: { value: nothing() },
+    flank_show: { value: nothing() },
     eye_centre: { value: new three.Vector3() },
     stature: { value: 170 },
     clock_time: { value: 0 },
@@ -149,6 +151,7 @@ function open_studio() {
     uniforms,
     person,
     seat,
+    seated: () => present,
     lost: false,
     // Seconds the subject has been alive, which drive the breathing, the sway and the blinks.
     elapsed: 0,
@@ -166,6 +169,62 @@ function open_studio() {
   }
 }
 let studio: ReturnType<typeof open_studio> | null = null
+
+// A still of the person alone, facing the viewer, for the record sheet: `frame` is the area in
+// centimetres (half width, bottom, top). The live view is put back before the browser paints.
+export function portrait(data: mesh_data, frame: [number, number, number], density = 4) {
+  if (!studio || studio.lost || studio.seated() !== data) return ''
+  const { canvas, renderer, camera, scene, body, person, floor, uniforms } = studio
+  const [half, bottom, top] = frame
+  const size = new three.Vector2()
+  renderer.getSize(size)
+  const camera_was = [camera.left, camera.right, camera.top, camera.bottom]
+  const turn = body.rotation.y
+  const hidden = [...scene.children, ...body.children].filter(
+    (item) => item.visible && item !== body && item !== person && item !== floor.mesh && !(item instanceof three.Light),
+  )
+  // Every deformation and mark off: standing at ease, eyes to the front.
+  const neutral = { drawn: 1, stride: 1 } as Record<string, number>
+  const kept = [uniforms, floor.uniforms].map((group) =>
+    Object.entries(group).map(([name, uniform]) => {
+      const value: unknown = uniform.value
+      return [name, uniform as { value: unknown }, typeof value === 'number' ? value : (value as three.Vector4).clone()] as const
+    }),
+  )
+  for (const [name, uniform, value] of kept[0]) {
+    if (name === 'eye_centre' || name === 'stature') continue
+    if (typeof value === 'number') uniform.value = neutral[name] ?? 0
+    else (uniform.value as three.Vector4).multiplyScalar(0)
+  }
+  floor.uniforms.level.value = floor.uniforms.turn.value = 0
+  floor.uniforms.intro.value = 1
+  floor.uniforms.radius.value = 40
+  floor.uniforms.feet.value.set(0, 1)
+  floor.uniforms.device.value.set(0, 0, 0, 0)
+  for (const item of hidden) item.visible = false
+  body.rotation.y = 0
+  Object.assign(camera, { left: -half, right: half, top, bottom })
+  camera.updateProjectionMatrix()
+  renderer.setSize(Math.round(2 * half * density), Math.round((top - bottom) * density), false)
+  renderer.render(scene, camera)
+  const still = document.createElement('canvas')
+  still.width = canvas.width
+  still.height = canvas.height
+  still.getContext('2d')!.drawImage(canvas, 0, 0)
+  for (const group of kept)
+    for (const [, uniform, value] of group) {
+      if (typeof value === 'number') uniform.value = value
+      else (uniform.value as three.Vector4).copy(value as three.Vector4)
+    }
+  for (const item of hidden) item.visible = true
+  body.rotation.y = turn
+  const [left, right, up, down] = camera_was
+  Object.assign(camera, { left, right, top: up, bottom: down })
+  camera.updateProjectionMatrix()
+  renderer.setSize(size.x, size.y, false)
+  renderer.render(scene, camera)
+  return still.toDataURL('image/png')
+}
 
 // The step on the turntable, kept to tell a change of measurement from a restart.
 let room_index = -1

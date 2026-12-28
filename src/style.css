@@ -59,7 +59,11 @@ header .options {position: absolute; left: 50%; transform: translateX(-50%)}
 .options {padding: 4px; background: #edf2f8; border-radius: 12px; gap: 3px}
 .options button {padding: 8px 19px; color: #52637a; border-radius: 9px; font-size: 14px; gap: 7px}
 .options button svg {font-size: 19px}
-.options button[aria-pressed=true] {color: var(--blue); background: white; box-shadow: 0 1px 4px #21355a1a}
+.options button[aria-pressed=true] {color: var(--blue)}
+/* The white pill slides from one model to the other. */
+.options {position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; isolation: isolate}
+.options::before {content: ''; position: absolute; z-index: -1; inset: 4px 50% 4px 4px; border-radius: 9px; background: white; box-shadow: 0 1px 4px #21355a1a; transition: translate .34s cubic-bezier(.3,1.2,.4,1)}
+.options.man::before {translate: 100% 0}
 main {
   min-height: max(645px, calc(100svh - var(--header)));
   padding: 30px var(--space);
@@ -86,10 +90,13 @@ h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
 }
 .sequence > button:not(:last-of-type)::after {
   position: absolute; content:''; width: 1px; height: calc(100% - 35px);
-  top: calc(50% + 17.5px); left: 14px; background:#d2ddea;
+  top: calc(50% + 17.5px); left: 14px; background:linear-gradient(var(--green) 50%,#d2ddea 50%) 0 100% / 100% 200%; transition: background-position .6s .75s;
 }
+.sequence > button:has(.done)::after {background-position: 0 0}
+.sequence b {display: grid; font-weight: inherit; text-align: left; line-height: 1.3}
+.sequence b small {font-size: 12.5px; font-weight: 650; color: var(--green); font-variant-numeric: tabular-nums; animation: enter .4s .7s ease-out backwards}
 .sequence > button span {display:grid;place-items:center; width:29px;height:29px;color:#566983;border:1px solid #c6d4e6;border-radius:50%;font-weight:650;font-size:13px;transition:background .2s}
-.sequence > button .done {background:#dceded; color:var(--green); border:0; animation:stamp .5s cubic-bezier(.3,1.6,.5,1)}
+.sequence > button .done {background:#dceded; color:var(--green); border:0; animation:stamp .5s .66s cubic-bezier(.3,1.6,.5,1) backwards}
 @keyframes stamp {from {transform:scale(.4); background:var(--green); color:white}}
 .sequence > button[aria-current] {color:var(--blue);font-weight:780}
 .sequence > button[aria-current] span {background:var(--blue);border:0;color:white;box-shadow:0 0 0 5px #e6effe}
@@ -97,8 +104,14 @@ h2 {font-size: 17px; font-weight: 750; letter-spacing: -.35px}
 .reset button {font-size:13px;color:#5a6e88;min-height:35px;padding: 0 4px}
 .mobile_menu {display:none}
 .mobile_menu span {font-weight: 560; color: #5b6d86}
-.guide {grid-column:3; animation: enter .3s ease-out; position:relative}
-@keyframes enter {from {opacity: .4; transform: translateY(5px)}}
+.guide {grid-column:3; position:relative}
+/* A new measurement: the panel comes in line by line. */
+.guide > * {animation: enter .42s cubic-bezier(.2,.7,.3,1) backwards}
+.guide > :nth-child(2) {animation-delay: .04s}
+.guide > :nth-child(3) {animation-delay: .08s}
+.guide > :nth-child(4) {animation-delay: .12s}
+.guide > :nth-child(n+5) {animation-delay: .16s}
+@keyframes enter {from {opacity: 0; transform: translateY(9px)}}
 .step_row, .measurement, .modal_heading {justify-content: space-between}
 .step_row strong {font-size: 12px; font-weight: 760; letter-spacing: 1.55px; text-transform: uppercase; color: #546983}
 .details {color: var(--blue); font-size: 13px; gap: 6px}
@@ -111,16 +124,32 @@ h1 {font-size: clamp(33px, 2.8vw, 44px); margin: 9px 0 0; letter-spacing: -1.55p
 .illustration .diagram {margin-bottom: -7%}
 .instruction {font-size: 15px; line-height: 1.6; font-weight: 530; color: #3d4d66; margin: 19px 0 22px}
 .instruction.error {color: #984218}
+.instruction span {display: block; animation: enter .3s ease-out}
+.instruction.error span {animation: nudge .36s ease-out}
+@keyframes nudge {0% {transform: translateX(0)} 25% {transform: translateX(-5px)} 55% {transform: translateX(4px)} 80% {transform: translateX(-2px)}}
 .measurement {border-top: 1px solid var(--line); padding: 20px 0; color: #1c2c43}
 .measurement span {display: block; font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 4px}
 .digits {font-size: 35px; letter-spacing: -1px; font-weight: 740; line-height: 1.2; font-variant-numeric: tabular-nums}
+.readout {display: inline; margin: 0; font: inherit; color: inherit}
+.measurement .readout {display: inline; margin: 0; font: inherit; color: inherit}
+.readout i {display: inline-block; font-style: normal}
+.readout .up {animation: roll_up .26s cubic-bezier(.2,.8,.3,1)}
+.readout .down {animation: roll_down .26s cubic-bezier(.2,.8,.3,1)}
+@keyframes roll_up {from {transform: translateY(.42em); opacity: 0}}
+@keyframes roll_down {from {transform: translateY(-.42em); opacity: 0}}
+.digits {transition: color .3s}
+.valid > svg {animation: approve .5s cubic-bezier(.3,1.6,.5,1)}
+@keyframes approve {from {transform: scale(0) rotate(-40deg)}}
 .digits small {color: var(--muted); font-size: 18px; letter-spacing: -.2px; font-weight: 600}
 .adjust {gap: 7px; margin-top: 16px}
 .adjust button {border: 1px solid #d8e1ec; background:white; font-size: 18px; height: 36px; width: 36px; border-radius: 9px; box-shadow: 0 1px 3px #192c4709}
 .adjust .approach {width: auto; padding: 0 13px 0 11px; gap: 6px; font-size: 14px; color: var(--blue)}
 .adjust .approach:disabled {color: #8593a6; box-shadow: none}
 .primary {background: var(--blue); color: white; font-size: 15px; font-weight: 700; width: 100%; height: 50px; gap: 12px; box-shadow: 0 3px 6px #285ec01a; position: relative; overflow: hidden}
-.primary svg {font-size: 19px}
+.primary svg {font-size: 19px; transition: transform .2s}
+/* One sweep of light when the reading is ready to be recorded. */
+.primary.done::after {content: ''; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, #ffffff52 50%, transparent 65%); translate: -100% 0; animation: sheen .9s .15s ease-out}
+@keyframes sheen {to {translate: 100% 0}}
 .primary span {position: absolute; background: #ffffff38; inset: 0 auto 0 0}
 .primary[aria-busy=true] {background: #526e9f}
 .primary:disabled:not([aria-busy=true]) {background: #e4eaf2; color: #6b7a8e; box-shadow: none; cursor: not-allowed}
@@ -133,6 +162,14 @@ h1 {font-size: clamp(33px, 2.8vw, 44px); margin: 9px 0 0; letter-spacing: -1.55p
 .tension input {width: 100%; appearance: none; background: linear-gradient(to right,#d9e2ee 42%,#6fc4aa 42% 58%,#d9e2ee 58%); height: 7px; border-radius: 8px; margin: 16px 0 22px; cursor: pointer; accent-color: var(--blue)}
 dialog {color: inherit; width: min(92vw, 475px); max-height: 92dvh; border: none; border-radius: 22px; padding: 0; box-shadow: 0 14px 70px #0a203136; overscroll-behavior: contain}
 dialog::backdrop {background: #17253d57; backdrop-filter: blur(5px)}
+dialog[open] {animation: open .3s cubic-bezier(.2,.9,.3,1)}
+dialog[open]::backdrop {animation: dim .3s ease-out}
+@keyframes open {from {opacity: 0; transform: translateY(14px) scale(.97)}}
+@keyframes dim {from {opacity: 0}}
+/* The reading on its way to the list. */
+.ticket {position: fixed; top: 0; left: 0; z-index: 7; pointer-events: none; padding: 7px 13px; border-radius: 11px; background: var(--green); color: white; font-size: 17px; font-weight: 740; font-variant-numeric: tabular-nums; white-space: nowrap; box-shadow: 0 8px 24px #0f3d2e3d; will-change: transform}
+.summary {position: relative}
+.summary em {min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: #dceded; color: #0f654b; font-style: normal; font-size: 11.5px; line-height: 19px; font-variant-numeric: tabular-nums; animation: approve .45s .66s cubic-bezier(.3,1.6,.5,1) backwards}
 .modal {padding: 26px; font-size: 15px; line-height: 1.6}
 .modal_heading {position: sticky; top: 0; z-index: 2; margin: -26px -26px 14px; padding: 22px 26px 8px; background: linear-gradient(white 82%, #ffffff00)}
 .modal_heading h2 {font-size: 22px; letter-spacing: -.6px}
@@ -145,6 +182,38 @@ dialog::backdrop {background: #17253d57; backdrop-filter: blur(5px)}
 .choices {gap: 8px}
 .choices button {flex: 1}
 .patient {gap: 10px; font-weight: 700}
+/* Record sheet: the person with each measurement in its place, next to the figures. */
+dialog:has(.ledger) {width: min(94vw, 850px)}
+.ledger {display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); gap: 30px; align-items: start}
+.ledger :is(th, td) {padding: 8px 0}
+@media (min-width: 711px) {.ledger .sheet {position: sticky; top: 72px}}
+.sheet {display: block; width: 100%; max-height: min(74dvh, 560px); border-radius: 16px; background: radial-gradient(ellipse at 50% 45%, #e4eefc, #f6f9fe 75%)}
+.sheet image {animation: develop .6s ease-out}
+@keyframes develop {from {opacity: 0}}
+.sheet path {fill: none; stroke: #9bacc2; stroke-width: .75; stroke-linecap: round}
+.sheet path.thin {stroke-width: .4}
+.sheet circle {fill: #ffffffa6; stroke: #9bacc2; stroke-width: .6; stroke-dasharray: 1.1 .8}
+.sheet text {fill: #53657d; font-size: 4.9px; font-weight: 650}
+.sheet .value {font-size: 4.9px; font-weight: 600}
+.sheet .taken path {stroke: var(--blue); stroke-dasharray: 1; animation: draw .7s calc(.25s + var(--order) * .11s) cubic-bezier(.4,.1,.2,1) backwards}
+.sheet .taken path.thin {stroke: #6c93db}
+.sheet .taken circle {stroke: var(--blue)}
+.sheet .taken .name {fill: #465871}
+.sheet .taken .value {fill: #17253d; font-size: 6.7px; font-weight: 800; letter-spacing: -.12px}
+.sheet .taken :is(text, circle) {animation: develop .4s calc(.6s + var(--order) * .11s) ease-out backwards}
+@keyframes draw {from {stroke-dashoffset: 1}}
+.sheet .mark {transition: opacity .2s}
+.sheet:has(.active) .mark:not(.active) {opacity: .28}
+.sheet .active path {stroke: var(--green); stroke-width: 1}
+.sheet .active path.thin {stroke: var(--green); stroke-width: .5}
+.sheet .active .value {fill: var(--green)}
+.sheet .active circle {stroke: var(--green)}
+tr.taken td {color: #17253d; font-variant-numeric: tabular-nums}
+@media (hover: hover) {tbody tr:hover > * {color: var(--blue)}}
+@media (max-width: 710px) {
+  .ledger {grid-template-columns: minmax(0, 1fr); gap: 16px}
+  .sheet {max-height: 52dvh}
+}
 table {width: 100%; border-collapse: collapse; margin: 16px 0}
 th, td {padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; font-weight: 600}
 td {text-align: right; color: var(--muted)}
@@ -165,6 +234,8 @@ td {text-align: right; color: var(--muted)}
 @keyframes toast {0% {opacity: 0; transform: translateY(-8px)} 10%, 82% {opacity: 1; transform: none} 100% {opacity: 0; transform: translateY(-4px)}}
 @media(hover:hover){
   .primary:hover:not(:disabled){background:#184ea8}
+  .primary:hover:not(:disabled) > svg:last-child {transform: translateX(3px)}
+  .modal .primary:hover:not(:disabled) > svg:last-child {transform: none}
   .danger:hover:not(:disabled){background:#912620}
   .secondary:hover{background:#eef3fa;border-color:#aebfd6}
   .icon_button:hover,.summary:hover,.adjust button:hover,.toolbar button:hover:not(:disabled){background:#e7effa;color:var(--blue)}
@@ -198,6 +269,7 @@ td {text-align: right; color: var(--muted)}
   .actions {gap:0}
   .summary {border:none;padding:9px}
   .actions > span,.summary span {display:none}
+  .summary em {position:absolute;top:2px;right:0;min-width:16px;height:16px;padding:0 4px;font-size:10px;line-height:16px;background:var(--green);color:white}
   .brand {font-size:20px}
   .brand img {width:29px;margin-right:7px}
   .mobile_menu.on_stage {display:none}
@@ -249,7 +321,7 @@ td {text-align: right; color: var(--muted)}
   .instruction {font-size:14px;line-height:1.5;margin:12px 0}
   .illustration {margin-top:12px}
   .illustration .diagram {margin-bottom:-17%}
-  .guide:has(.tension) .illustration {width:72px;position:absolute;right:0;top:27px}
+  .guide:has(.tension) .illustration {width:72px;position:absolute;right:0;top:20px}
   .guide:has(.tension) .illustration span {display:none}
   .guide:has(.tension) .instruction {margin-top:19px}
   .measurement {padding:12px 0}
@@ -286,14 +358,18 @@ body:has(.expanded) {overflow:hidden}
 }
 
 /* Sub-steps of the skinfold technique. */
-.substeps {list-style:none;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px;margin:12px 0 0;padding:0;font-size:11.5px;font-weight:650;color:var(--muted)}
+.substeps {list-style:none;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(min-content,1fr);gap:5px;margin:12px 0 0;padding:0;font-size:11.5px;font-weight:650;color:var(--muted)}
 .substeps li {display:flex;flex-direction:column;gap:5px;min-width:0}
-.substeps li::before {content:'';height:4px;border-radius:4px;background:#dfe7f2;transition:background-color .35s}
+.substeps li {position:relative}
+.substeps li::before {content:'';height:4px;border-radius:4px;background:#dfe7f2}
+/* The bar of a step fills up when it is done; while a wait runs, it follows the clock. */
+.substeps li::after {content:'';position:absolute;top:0;left:0;width:100%;height:4px;border-radius:4px;background:var(--blue);clip-path:inset(0 100% 0 0 round 4px);transition:clip-path .5s cubic-bezier(.3,.1,.2,1),background-color .35s}
 .substeps li span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .substeps li.current {color:var(--blue)}
-.substeps li.current::before {background:linear-gradient(90deg,var(--blue) 55%,#9dbcf3);background-size:200% 100%;animation:substep 1.6s ease-in-out infinite alternate}
+.substeps li.current::after {clip-path:inset(0 0 0 0 round 4px);background:linear-gradient(90deg,var(--blue) 55%,#9dbcf3) 0 0 / 200% 100%;animation:substep 1.6s ease-in-out infinite alternate}
+.substeps li.timed::after {clip-path:inset(0 calc(100% - 100% * var(--share)) 0 0 round 4px);background:var(--blue);animation:none;transition:none}
 .substeps li.done {color:#2f6b57}
-.substeps li.done::before {background:var(--green)}
+.substeps li.done::after {clip-path:inset(0 0 0 0 round 4px);background:var(--green)}
 @keyframes substep {from {background-position:100% 0} to {background-position:0 0}}
-@media (prefers-reduced-motion: reduce) {.substeps li.current::before {animation:none;background:var(--blue)}}
+@media (prefers-reduced-motion: reduce) {.substeps li.current::after {background:var(--blue)}}
 @media (max-width:710px) {.substeps {margin:2px 0 10px;font-size:10.5px;gap:4px}}

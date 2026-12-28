@@ -225,6 +225,8 @@ export const fragment_shader = `
     }
     float crease=smoothstep(.1,.55,length(fwidth(N)));
     float cheek=length(vec2((x-4.)*.59,(dy+2.3)*.84));
+    // The side of the head turns away from the light, round the ears.
+    float temple=.17*smoothstep(.7,.91,h)*smoothstep(5.8,7.6,x)*(1.-smoothstep(0.,4.,abs(dy)));
     if(info.x<.5){
       if(male && z>6.){
         // Areolae and nipples.
@@ -278,7 +280,7 @@ export const fragment_shader = `
         value-=(.48+.07*sin(x*27.-dy*14.))*brow;
       }
       value+=.046*(1.-smoothstep(.3,1.9,cheek))*smoothstep(8.,10.,z);
-      value-=.17*smoothstep(.7,.91,h)*smoothstep(5.8,7.6,x)*(1.-smoothstep(0.,4.,abs(dy)));
+      value-=temple;
       value-=.155*(1.-smoothstep(.0,3.,abs(dy+11.)))*smoothstep(3.,9.,z);
       // Lips: darker vermilion with a soft highlight on the lower lip.
       float mouth_y=dy+(male?7.1:6.6);
@@ -363,17 +365,21 @@ export const fragment_shader = `
       float tone=hash(vec3(floor(lock),.5,1.7))-.5;
       float hair_value=.3+.16*wrap+.05*fine+.05*clump+.2*sheen+.06*tone;
       hair_value*=mix(.6,1.,ao);
-      // Sparse hairline: below full density only scattered hairs remain and the scalp shows between them.
-      // The front edge is crisp; over the ears and at the nape the clipper fades it out over a couple of
-      // centimetres, thinning hair by hair.
-      float sides=smoothstep(.9,1.5,abs(atan(surface.x,surface.z-3.9)));
-      float density=smoothstep(.02,mix(.24,.7,sides),edge);
-      float hairs=max(stipple(surface,30.),stipple(surface+.21,19.)*.8)*smoothstep(.0,.04,edge);
-      // Clipped hairs: short vertical strokes, each column with its own start.
-      float column=floor(atan(surface.x,surface.z-3.9)*92.);
+      // The hairline is a clipper fade, not a cut edge: towards the rim the shell takes the tone of the skin
+      // under it, over a couple of centimetres round the ears and at the nape and quickly at the forehead.
+      float round=atan(surface.x,surface.z-3.9);
+      float sides=smoothstep(.9,1.5,abs(round));
+      float skin=value+.16*(wrap-.62)-.03-.13*smoothstep(.3,.85,curve)+.04*smoothstep(.3,.9,-curve);
+      skin-=temple+max(baked.z,0.)*(.05+.11*(stipple(surface,26.)*.7+stipple(surface+.37,17.)*.3));
+      float cover=smoothstep(.006,mix(.26,.92,sides),edge);
+      // Clipped hairs: short strokes, each column of them with its own start; they thin out with the fade.
+      float column=floor(round*92.);
       float grain=hash(vec3(column,floor(surface.y*2.4+hash(vec3(column,2.,6.))*7.),3.));
-      if(density<.12+.8*grain && hairs<.5) discard;
-      value=hair_value+.16*(1.-density)*(1.-.5*hairs);
+      grain=mix(.5,grain,1.-smoothstep(.5,1.2,fwidth(round)*92.));
+      float edging=4.*cover*(1.-cover);
+      cover=clamp(cover+(grain-.5)*.42*edging,0.,1.);
+      // A clean start: no tone at all where the shell ends.
+      value=mix(skin,hair_value,cover*smoothstep(.006,.05,edge));
     }else{
       bool female=!male;
       float xx=surface.x/(female?7.85:8.1);

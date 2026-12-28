@@ -17,6 +17,12 @@ type view = ReturnType<typeof create_view>
 let studio_code: typeof import('./renderer') | null = null
 const load_code = () => import('./renderer').then((code) => (studio_code = code))
 
+// A still of the model for the record sheet, or nothing while the 3D view is not running.
+export function take_portrait(model: model_id, frame: [number, number, number]) {
+  const data = loaded_body(model)
+  return (data && studio_code?.portrait(data, frame)) || ''
+}
+
 export function figure(props: figure_props) {
   const { model, index, handle } = props
   const host = use_ref<HTMLDivElement>(null)

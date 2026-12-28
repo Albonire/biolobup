@@ -888,6 +888,25 @@ function bake(b: body) {
   const sorted = [...curve].sort((a, b) => a - b)
   const spread = Math.max(-sorted[Math.floor(sorted.length * 0.02)], sorted[Math.floor(sorted.length * 0.98)])
   for (let i = 0; i < count(b); i++) curve[i] = clamp(curve[i] / spread, -1, 1)
+  // At its rim the hair shell takes the shading and the stubble of the scalp under it, so the fade ends without a line.
+  // (The shell is much finer than the scalp, whose coarse triangles spread the shadow of the ear.)
+  const at = { point: new three.Vector3(), distance: 0, faceIndex: 0 }
+  const corners = [new three.Vector3(), new three.Vector3(), new three.Vector3()] as const
+  const weights = new three.Vector3()
+  for (let i = 0; i < count(b); i++) {
+    if (b.mat[i] !== short_hair) continue
+    bare.closestPointToPoint(new three.Vector3(...get(b, i)), at)
+    // The index of the tree is reordered as it is built: read the triangle from the geometry.
+    const face = [0, 1, 2].map((k) => bare_geometry.index!.getX(at.faceIndex * 3 + k))
+    if (face.some((j) => b.mat[j] !== skin)) continue
+    face.forEach((j, k) => corners[k].set(...get(b, j)))
+    three.Triangle.getBarycoord(at.point, ...corners, weights)
+    const own = smoothstep(0.2, 1.4, b.v[i])
+    const under = (field: ArrayLike<number>) => face.reduce((sum, j, k) => sum + field[j] * weights.getComponent(k), 0)
+    ao[i] = under(ao) + (ao[i] - under(ao)) * own
+    curve[i] = under(curve) + (curve[i] - under(curve)) * own
+    b.tint[i] = Math.max(0, under(b.tint)) * (1 - own)
+  }
   return { ao, curve }
 }
 

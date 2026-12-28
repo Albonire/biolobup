@@ -138,9 +138,11 @@ export function scale_mesh() {
     ctx.fillStyle = phase === 3 ? '#a2f6dc' : '#f2fcff'
     ctx.font = 'bold 118px monospace'
     ctx.textAlign = 'right'
-    ctx.fillText(value, 365, 125)
+    // Clear of the balance bar while it is shown.
+    const base = phase === 1 ? 109 : 125
+    ctx.fillText(value, 365, base)
     ctx.font = 'bold 62px sans-serif'
-    ctx.fillText('kg', 470, 119)
+    ctx.fillText('kg', 470, base - 6)
     if (phase === 1) {
       ctx.fillStyle = '#7699c4'
       ctx.fillRect(46, 151, 420, 10)

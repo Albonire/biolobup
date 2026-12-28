@@ -702,7 +702,7 @@ export function stage(props: stage_props) {
           title="Girar al siguiente perfil"
           onClick={() => animate_to((Math.floor(angle / 90) + 1) * 90)}
         >
-          <icons.ArrowsClockwiseIcon />
+          <icons.ArrowsClockwiseIcon style={{ rotate: -angle + 'deg' }} />
           {rotate_label}
         </button>
         <button

@@ -9,6 +9,7 @@ import * as icons from '@phosphor-icons/react'
 import '@fontsource-variable/manrope'
 import { models, steps, format, type model_id } from './protocol'
 import * as guide from './guide'
+import * as record from './sheet'
 import './style.css'
 import './stage.css'
 
@@ -87,6 +88,8 @@ function app() {
   const [view, set_view] = use_state({ expanded: false, paused: false, guides: true })
   const [audio, set_audio] = use_state(true)
   const [persistent, set_persistent] = use_state(true)
+  // Measurement pointed at in the record, to pick it out in the drawing.
+  const [pointed, set_pointed] = use_state<number | null>(null)
   const [notice, set_notice] = use_state<{ text: string; key: number; kind?: 'info' } | null>(null)
   use_effect(() => {
     if (!notice) return
@@ -129,7 +132,31 @@ function app() {
     }
     set_open(null)
   }
+  // The reading travels from the panel to its place in the list, or to the record button on a small screen.
+  const fly = (text: string, i: number) => {
+    const from = document.querySelector('.digits')?.getBoundingClientRect()
+    const places = [document.querySelectorAll('aside .sequence > button > span:first-child')[i], document.querySelector('.summary svg')]
+    const to = places.map((place) => place?.getBoundingClientRect()).find((box) => box && box.width > 0)
+    if (!from || !to || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const ticket = document.createElement('div')
+    ticket.className = 'ticket'
+    ticket.setAttribute('aria-hidden', 'true')
+    ticket.textContent = text
+    document.body.append(ticket)
+    const box = ticket.getBoundingClientRect()
+    const start = [from.left, from.top + (from.height - box.height) / 2]
+    const end = [to.left + (to.width - box.width) / 2, to.top + (to.height - box.height) / 2]
+    const path = Array.from({ length: 13 }, (_, k) => {
+      const t = k / 12
+      const x = start[0] + (end[0] - start[0]) * t
+      const y = Math.max(6, start[1] + (end[1] - start[1]) * t - Math.sin(Math.PI * t) * 70)
+      const size = 1 - 0.62 * Math.max(0, (t - 0.55) / 0.45) ** 1.6
+      return { transform: `translate(${x}px, ${y}px) scale(${size})`, opacity: t > 0.92 ? 0 : 1 }
+    })
+    ticket.animate(path, { duration: 780, easing: 'cubic-bezier(.45,.05,.35,1)', fill: 'both' }).finished.finally(() => ticket.remove())
+  }
   const save = () => {
+    fly(format(models[model].values[index]) + ' ' + steps[index].unit, index)
     const next = saved.includes(index) ? saved : [...saved, index]
     set_history({ ...history, [model]: next })
     set_notice({
@@ -148,7 +175,7 @@ function app() {
     menu: 'Sesión',
   }
   const options = (
-    <div className="options" aria-label="Modelo">
+    <div className={'options ' + model} role="group" aria-label="Modelo">
       {(['woman', 'man'] as const).map((id) => (
         <button key={id} aria-pressed={model === id} onClick={() => select(id)}>
           {id === 'woman' ? <icons.GenderFemaleIcon /> : <icons.GenderMaleIcon />}
@@ -185,7 +212,14 @@ function app() {
           <span className={saved.includes(i) ? 'done' : ''}>
             {saved.includes(i) ? <icons.CheckIcon aria-label="Registrado" weight="bold" /> : i + 1}
           </span>
-          {step.name}
+          <b>
+            {step.name}
+            {saved.includes(i) && (
+              <small>
+                {format(models[model].values[i])} {step.unit}
+              </small>
+            )}
+          </b>
         </button>
       ))}
       <div className="reset">
@@ -222,9 +256,14 @@ function app() {
             <icons.QuestionIcon />
           </button>
           <span />
-          <button className="summary" aria-label="Registro de medidas" onClick={() => set_open('record')}>
+          <button className="summary" aria-label={'Registro de medidas, ' + saved.length + ' de ' + steps.length} onClick={() => set_open('record')}>
             <icons.ClipboardTextIcon />
             <span>Registro</span>
+            {saved.length > 0 && (
+              <em key={model + saved.length} aria-hidden="true">
+                {saved.length}
+              </em>
+            )}
           </button>
         </div>
       </header>
@@ -379,65 +418,73 @@ function app() {
               </>
             )}
             {(open === 'record' || open === 'finish') && (
-              <>
-                <div className="patient">
-                  <icons.UserCircleIcon size={25} />
-                  {models[model].name} · {saved.length} de {steps.length} medidas
-                </div>
-                <table>
-                  <tbody>
-                    {steps.map((step, i) => (
-                      <tr key={step.name}>
-                        <th>{step.name}</th>
-                        <td>
-                          {saved.includes(i)
-                            ? format(models[model].values[i]) + ' ' + step.unit
-                            : 'Pendiente'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-                {indices(model, saved).length > 0 && (
-                  <div className="indices">
-                    <h3>Índices calculados</h3>
-                    <dl>
-                      {indices(model, saved).map((row) => (
-                        <div key={row.name}>
-                          <dt>
-                            {row.name}
-                            <small>{row.formula}</small>
-                          </dt>
-                          <dd>
-                            {decimal(row.value, row.digits)} {row.unit}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
+              <div className="ledger">
+                <record.sheet {...{ model, saved }} active={pointed} />
+                <div>
+                  <div className="patient">
+                    <icons.UserCircleIcon size={25} />
+                    {models[model].name} · {saved.length} de {steps.length} medidas
                   </div>
-                )}
-                <p>Datos simulados para práctica educativa. Los índices son solo aritmética, sin interpretación clínica.</p>
-                <button
-                  className="primary"
-                  disabled={!saved.length}
-                  aria-describedby={saved.length ? undefined : 'download_hint'}
-                  onClick={() => download(model, saved)}
-                >
-                  <icons.DownloadSimpleIcon />
-                  Descargar CSV
-                </button>
-                {!saved.length && (
-                  <small className="hint" id="download_hint">
-                    Registra al menos una medida para descargar el archivo.
-                  </small>
-                )}
-                {open === 'finish' && (
-                  <button className="another" onClick={() => select(model === 'woman' ? 'man' : 'woman')}>
-                    Cambiar de modelo
-                    <icons.ArrowRightIcon />
+                  <table>
+                    <tbody>
+                      {steps.map((step, i) => (
+                        <tr
+                          key={step.name}
+                          className={saved.includes(i) ? 'taken' : undefined}
+                          onPointerEnter={() => set_pointed(i)}
+                          onPointerLeave={() => set_pointed(null)}
+                        >
+                          <th>{step.name}</th>
+                          <td>
+                            {saved.includes(i)
+                              ? format(models[model].values[i]) + ' ' + step.unit
+                              : 'Pendiente'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {indices(model, saved).length > 0 && (
+                    <div className="indices">
+                      <h3>Índices calculados</h3>
+                      <dl>
+                        {indices(model, saved).map((row) => (
+                          <div key={row.name}>
+                            <dt>
+                              {row.name}
+                              <small>{row.formula}</small>
+                            </dt>
+                            <dd>
+                              {decimal(row.value, row.digits)} {row.unit}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  )}
+                  <p>Datos simulados para práctica educativa. Los índices son solo aritmética, sin interpretación clínica.</p>
+                  <button
+                    className="primary"
+                    disabled={!saved.length}
+                    aria-describedby={saved.length ? undefined : 'download_hint'}
+                    onClick={() => download(model, saved)}
+                  >
+                    <icons.DownloadSimpleIcon />
+                    Descargar CSV
                   </button>
-                )}
-              </>
+                  {!saved.length && (
+                    <small className="hint" id="download_hint">
+                      Registra al menos una medida para descargar el archivo.
+                    </small>
+                  )}
+                  {open === 'finish' && (
+                    <button className="another" onClick={() => select(model === 'woman' ? 'man' : 'woman')}>
+                      Cambiar de modelo
+                      <icons.ArrowRightIcon />
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </section>
         )}

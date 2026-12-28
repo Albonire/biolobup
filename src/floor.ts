@@ -2,7 +2,7 @@ import * as three from 'three'
 
 // The turntable the subject stands on. It lies flat under a camera that looks straight ahead, so it is
 // drawn as an ellipse in the picture plane, behind everything else. Its graduated rim turns with the body:
-// a line every 5 degrees, a longer one every 45, and an arrowhead at the subject's front.
+// a line every 5 degrees, a longer one every 45, and a solid arc of the rim at the subject's front.
 const tilt = 0.17
 
 const vertex = `
@@ -51,10 +51,9 @@ const fragment = `
     float ring=smoothstep(.885,.89,r)*(1.-smoothstep(.93,.935,r));
     float long_=smoothstep(.845,.85,r)*(1.-smoothstep(.93,.935,r));
     float ticks=max((1.-smoothstep(.0018,.0018+aa,fine))*ring*.55,(1.-smoothstep(.0042,.0042+aa,wide))*long_*.9);
-    // Arrowhead at the front.
-    vec2 tip=vec2(own.x,own.y-.655);
-    float arrow=edge(max(abs(tip.x)*1.35+tip.y-.17,.35*(.13-abs(tip.x))-tip.y));
-    float marks=max(ticks*drawn,arrow*intro);
+    // The front: a solid stretch of the rim, which reads the same from every side.
+    float front=line(r-.9,.026)*edge((abs(around)-.026)*6.283185*r);
+    float marks=max(ticks*drawn,front*intro*1.25);
     marks=max(marks,.38*line(r-.945,.0016));
     marks=max(marks,.3*line(r-.62,.0014));
     color=mix(color,ink,marks*.62);
@@ -86,7 +85,7 @@ export function turntable() {
     turn: { value: 0 },
     intro: { value: 0 },
     feet: { value: new three.Vector2(0, 1) },
-    device: { value: new three.Vector4() },
+    device: { value: new three.Vector4(0, 0, 0, 0) },
   }
   // Drawn first, straight onto the cleared canvas, with its colour already multiplied by its alpha.
   const material = new three.ShaderMaterial({
